@@ -8,7 +8,7 @@ import { SYMBOL_ARROW, SYMBOL_RING } from "../src/glyphs.ts";
 const root = join(import.meta.dir, ".."), dist = join(root, "dist");
 rmSync(dist, { recursive: true, force: true }); mkdirSync(dist);
 const manifest: Record<string, string> = {};
-const out = await Bun.build({ entrypoints: ["main", "admin", "home", "gallery"].map(n => join(root, `client/${n}.ts`)), minify: true, target: "browser", format: "esm", splitting: true, naming: { entry: "[name].[hash].js", chunk: "three.[hash].js" } });
+const out = await Bun.build({ entrypoints: ["main", "admin", "home", "monuments", "news", "about", "lab"].map(n => join(root, `client/${n}.ts`)), minify: true, target: "browser", format: "esm", splitting: true, naming: { entry: "[name].[hash].js", chunk: "three.[hash].js" } });
 if (!out.success) { console.error(out.logs); process.exit(1); }
 for (const o of out.outputs) {
   const code = Buffer.from(await o.arrayBuffer()), file = o.path.replace(/^.*\//, ""), br = brotliCompressSync(code);

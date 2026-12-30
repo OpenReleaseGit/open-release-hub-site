@@ -7,7 +7,7 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 /* One fake internet: GitHub, OpenAI and a Mastodon server, all on this machine. */
 const { publicKey, privateKey } = await generateKeyPair("RS256");
 const jwk = { ...(await exportJWK(publicKey)), kid: "k1", alg: "RS256", use: "sig" };
-let repos: any[] = [], answer: any = {}, nonce = "", scope = "openid chatgpt.tokens.use.direct", posts: any[] = [], mentions: any[] = [], failNext: "" | "500" = "", refreshes = 0, lastAsk: any, tokenForm: any, badRefresh = false;
+let repos: any[] = [], answer: any = {}, nonce = "", scope = "openid chatgpt.tokens.use.direct", posts: any[] = [], mentions: any[] = [], failNext: "" | "500" = "", refreshes = 0, lastAsk: any, tokenForm: any, badRefresh = false, feed = "";
 const fake: any = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req): Promise<Response> {
   const u = new URL(req.url), p = u.pathname;
   if (p === "/users/OpenReleaseGit/repos") return Response.json(repos);
@@ -20,6 +20,7 @@ const fake: any = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req): 
     const id_token: string = await new SignJWT({ nonce, email: "a@b.co" }).setProtectedHeader({ alg: "RS256", kid: "k1" }).setIssuer(`http://127.0.0.1:${fake.port}`).setAudience("oaiapp_1").setSubject("user-1").setExpirationTime("1h").sign(privateKey);
     return Response.json({ access_token: "at1", refresh_token: "rt1", id_token, scope, expires_in: 3600 });
   }
+  if (p === "/feed") return new Response(feed);
   if (p === "/v1/models") return Response.json({ models: [{ slug: "hidden", visibility: "hide" }, { slug: "gpt-x", visibility: "list", display_name: "X" }] });
   if (p === "/v1/responses") { lastAsk = { body: await req.json(), auth: req.headers.get("authorization") }; return new Response(`event: a\ndata: ${JSON.stringify({ type: "response.output_text.delta", delta: JSON.stringify(answer) })}\n\nevent: b\ndata: {"type":"response.completed"}\n\n`); }
   if (p === "/api/v1/accounts/verify_credentials") return Response.json({ acct: "openrelease" });
@@ -34,6 +35,7 @@ const { all, one, run, setSetting, getSecret, setSecret } = await import("../src
 const { syncGitHub } = await import("../src/github.ts");
 const bot = await import("../src/automation.ts");
 const gpt = await import("../src/chatgpt.ts");
+const news = await import("../src/news.ts");
 const { oauth1, facets } = Object.assign({}, await import("../src/social/platforms.ts"));
 afterAll(() => { fake.stop(true); });
 
@@ -54,7 +56,7 @@ beforeAll(async () => {
 test("nothing reaches the site without approval", async () => {
   expect(all("SELECT * FROM projects").length).toBe(3);
   for (const p of ["/projects/alpha", "/projects/secret", "/get/alpha/0", "/og/alpha.jpg"]) expect((await get(p)).status).toBe(404);
-  for (const p of ["/", "/projects", "/sitemap.xml", "/feed.xml", "/llms.txt"]) expect(await (await get(p)).text()).not.toMatch(/alpha|secret/i);
+  for (const p of ["/", "/projects", "/news", "/about", "/lab", "/sitemap.xml", "/feed.xml", "/llms.txt"]) expect(await (await get(p)).text()).not.toMatch(/alpha|secret/i);
 });
 test("private repos and forks can't be approved", async () => {
   for (const n of ["Secret", "Forked"]) { const id = one("SELECT id FROM projects WHERE name=?", n)!.id; const r = await post(`/admin/projects/${id}/approve`, {}); expect(r.headers.get("location")).toContain("err="); expect(one("SELECT approved FROM projects WHERE id=?", id)!.approved).toBe(0); }
@@ -148,5 +150,19 @@ test("signatures match known values", () => {
   expect(h).toContain('oauth_signature="tGUynwg0%2FSxRG7G7xoI%2FrIx8V5E%3D"');
   expect(facets("é https://a.co/x.")[0].index).toEqual({ byteStart: 3, byteEnd: 17 });
 });
+test("news is drafted from sources, stays private until published, and says how it was made", async () => {
+  const xml = `<rss><channel><item><title><![CDATA[Model <b>X</b> &amp; friends]]></title><link>https://a.example/x</link><pubDate>${new Date().toUTCString()}</pubDate><description>&lt;p&gt;Big &lt;script&gt;alert(1)&lt;/script&gt;news&lt;/p&gt;</description></item><item><title>No link</title></item></channel></rss>`;
+  expect(news.parseFeed(xml)).toMatchObject([{ title: "Model X & friends", url: "https://a.example/x", excerpt: "Big news" }]);
+  expect(news.parseFeed(`<feed><entry><title>T</title><link rel="self" href="https://a.example/self"/><link rel="alternate" href="https://a.example/t"/><updated>2026-01-01T00:00:00Z</updated></entry></feed>`)[0]!.url).toBe("https://a.example/t");
+  feed = xml; run("DELETE FROM feeds"); setSetting("feeds_ready", "1"); run("INSERT INTO feeds(name,url) VALUES('Test',?)", `${base}/feed`); expect(await news.readFeeds()).toBe(1); expect(await news.readFeeds()).toBe(0);
+  setSecret("openai_key", "sk"); const id = one("SELECT rowid id FROM feed_items")!.id, body = "A long enough paragraph about the model. ".repeat(5);
+  answer = { stories: [{ items: [999], title: "Invented", body }, { items: [id], title: "Model X is <i>out</i>", dek: "It is.", body, why: "Try it.", topic: "Open models" }] };
+  expect(await news.writeNews(2)).toBe(1); expect(one("SELECT count(*) n FROM articles")!.n).toBe(1); // no source, no story
+  for (const p of ["/news", "/sitemap.xml", "/news/feed.xml", "/llms.txt"]) expect(await (await get(p)).text()).not.toContain("Model X");
+  const a = news.allNews()[0]!; expect((await get(`/news/${a.slug}`)).status).toBe(404); expect((await get(`/admin/news/${a.id}/preview`)).status).toBe(200);
+  await post(`/admin/news/${a.id}`, { do: "publish", title: a.title, dek: a.dek, body: a.body, why: a.why, topic: a.topic }); const page = await (await get(`/news/${a.slug}`)).text();
+  expect(page).toContain("approved by a person"); expect(page).toContain("https://a.example/x"); expect(page).not.toContain("<i>out</i>"); expect((await get(`/og/news-${a.slug}.jpg`)).headers.get("content-type")).toBe("image/jpeg");
+  await post(`/admin/news/${a.id}`, { do: "hide" }); expect((await get(`/news/${a.slug}`)).status).toBe(404); setSecret("openai_key", "");
+});
 test("webhook needs a valid signature", async () => { expect((await app.request("/hooks/github", { method: "POST", body: "{}", headers: { "x-hub-signature-256": "sha256=0" } })).status).toBe(401); });
-test("every admin page renders", async () => { for (const p of ["", "/projects", "/projects/1", "/projects/1/preview", "/projects/2/preview", "/posts", "/inbox", "/channels", "/seo", "/activity", "/settings"]) expect((await get(`/admin${p}`)).status).toBe(200); });
+test("every admin page renders", async () => { for (const p of ["", "/projects", "/projects/1", "/projects/1/preview", "/projects/2/preview", "/posts", "/inbox", "/channels", "/seo", "/activity", "/settings", "/news"]) expect((await get(`/admin${p}`)).status).toBe(200); });

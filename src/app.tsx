@@ -14,7 +14,8 @@ import { AUDIENCES, approve, byId, downloadsFor, isLive, live, liveBySlug, unpub
 import { platform } from "./social/platforms.ts";
 import { shareImage } from "./og.ts";
 import { GLYPHS } from "./glyphs.ts";
-import { Home, NotFound, ProjectPage, ProjectsPage, ReleasesPage, latestReleases } from "./views/public.tsx";
+import { AboutPage, ArticlePage, Home, LabPage, NewsPage, NotFound, ProjectPage, ProjectsPage, ReleasesPage, latestReleases } from "./views/public.tsx";
+import * as news from "./news.ts";
 import * as V from "./views/admin.tsx";
 
 type Env = { Variables: { s: auth.Session; form: Record<string, any> } };
@@ -41,6 +42,11 @@ const lost = (c: Context) => send(c, remember("404", "<!doctype html>" + String(
 app.get("/", page("/", () => <Home />));
 app.get("/projects", page("/projects", () => <ProjectsPage />));
 app.get("/releases", page("/releases", () => <ReleasesPage />));
+app.get("/lab", page("/lab", () => <LabPage />));
+app.get("/about", page("/about", () => <AboutPage />));
+app.get("/news", page("/news", () => <NewsPage />));
+app.get("/news/feed.xml", c => { const items = news.liveNews(30); return send(c, lookup("/news/feed.xml") ?? remember("/news/feed.xml", `<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom"><title>OpenRelease AI news</title><id>${BASE_URL}/news</id><link href="${BASE_URL}/news/feed.xml" rel="self"/><link href="${BASE_URL}/news"/><updated>${items[0]?.published_at ?? now()}</updated><author><name>OpenRelease</name></author>${items.map(a => `<entry><title>${xml(a.title)}</title><id>${BASE_URL}/news/${a.slug}</id><link href="${BASE_URL}/news/${a.slug}"/><updated>${a.published_at}</updated><summary>${xml(a.dek)}</summary></entry>`).join("")}</feed>`, "application/atom+xml")); });
+app.get("/news/:slug", c => { const a = news.newsBySlug(c.req.param("slug")); return a ? page(`/news/${a.slug}`, () => <ArticlePage a={a} />)(c) : lost(c); });
 app.get("/for/:who", c => { const w = c.req.param("who"); return Object.hasOwn(AUDIENCES, w) ? page(`/for/${w}`, () => <ProjectsPage audience={w} />)(c) : lost(c); });
 app.get("/projects/:slug", c => { const p = liveBySlug(c.req.param("slug")); return p ? page(`/projects/${p.slug}`, () => <ProjectPage p={p} />)(c) : lost(c); });
 app.get("/get/:slug/:n", c => {
@@ -53,11 +59,11 @@ app.get("/og/:file", c => { const m = /^([a-z0-9-]+)\.jpg$/.exec(c.req.param("fi
 const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 app.get("/sitemap.xml", c => {
   const list = live(), u = (p: string, d?: string | null) => `<url><loc>${xml(BASE_URL + p)}</loc>${d ? `<lastmod>${d.slice(0, 10)}</lastmod>` : ""}</url>`, latest = list.map(p => p.updated_at).sort().pop();
-  return send(c, lookup("/sitemap.xml") ?? remember("/sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${u("/", latest)}${list.length ? u("/projects", latest) : ""}${latestReleases(1).length ? u("/releases") : ""}${Object.keys(AUDIENCES).filter(k => list.some(p => p.audience === k)).map(k => u(`/for/${k}`)).join("")}${list.map(p => u(`/projects/${p.slug}`, [p.pushed_at ?? "", p.approved_at ?? ""].sort().pop())).join("")}</urlset>`, "application/xml"));
+  return send(c, lookup("/sitemap.xml") ?? remember("/sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${u("/", latest)}${list.length ? u("/projects", latest) : ""}${latestReleases(1).length ? u("/releases") : ""}${u("/about")}${u("/lab")}${news.liveNews(1).length ? u("/news", news.liveNews(1)[0]!.published_at) : ""}${news.liveNews(500).map(a => u(`/news/${a.slug}`, a.updated_at)).join("")}${Object.keys(AUDIENCES).filter(k => list.some(p => p.audience === k)).map(k => u(`/for/${k}`)).join("")}${list.map(p => u(`/projects/${p.slug}`, [p.pushed_at ?? "", p.approved_at ?? ""].sort().pop())).join("")}</urlset>`, "application/xml"));
 });
 app.get("/feed.xml", c => { const items = latestReleases(40); return send(c, lookup("/feed.xml") ?? remember("/feed.xml", `<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom"><title>OpenRelease releases</title><id>${BASE_URL}/</id><link href="${BASE_URL}/feed.xml" rel="self"/><link href="${BASE_URL}/releases"/><updated>${items[0]?.r.published_at ?? now()}</updated><author><name>OpenRelease</name></author>${items.map(({ r, p }) => `<entry><title>${xml(`${p.title} ${r.tag}`)}</title><id>${xml(r.url)}</id><link href="${BASE_URL}/projects/${p.slug}"/><updated>${r.published_at}</updated><content type="text">${xml((r.notes || "").slice(0, 4000))}</content></entry>`).join("")}</feed>`, "application/atom+xml")); });
 app.get("/robots.txt", c => c.text(`User-agent: *\nDisallow: /admin\nDisallow: /get/\n\nSitemap: ${BASE_URL}/sitemap.xml\n`));
-app.get("/llms.txt", c => c.text(`# OpenRelease\n\n> Apps for creators, home labs and small businesses, with their source on GitHub.\n\n## Projects\n\n${live().map(p => `- [${p.title}](${BASE_URL}/projects/${p.slug}): ${p.tagline}`).join("\n")}\n`));
+app.get("/llms.txt", c => c.text(`# OpenRelease\n\n> Apps for creators, home labs and small businesses, with their source on GitHub.\n\n## Projects\n\n${live().map(p => `- [${p.title}](${BASE_URL}/projects/${p.slug}): ${p.tagline}`).join("\n")}\n\n## News\n\n${news.liveNews(20).map(a => `- [${a.title}](${BASE_URL}/news/${a.slug}): ${a.dek}`).join("\n")}\n`));
 app.get("/site.webmanifest", c => c.json({ name: "OpenRelease", short_name: "OpenRelease", start_url: "/", display: "browser", background_color: "#101113", theme_color: "#101113", icons: [192, 512].map(s => ({ src: `/icon-${s}.png`, sizes: `${s}x${s}`, type: "image/png" })) }));
 app.get("/healthz", c => { one("SELECT 1"); return c.text("ok"); });
 app.get("/:key{[a-f0-9]{32}\\.txt}", c => (c.req.param("key") === `${setting("indexnow")}.txt` ? c.text(setting("indexnow")) : lost(c)));
@@ -239,6 +245,20 @@ app.post("/admin/seo/ping", act("/admin/seo", async () => {
   const res = await fetch("https://api.indexnow.org/indexnow", { method: "POST", signal: AbortSignal.timeout(15_000), headers: { "content-type": "application/json" }, body: JSON.stringify({ host: new URL(BASE_URL).host, key: setting("indexnow"), urlList: [`${BASE_URL}/`, `${BASE_URL}/projects`, ...live().map(p => `${BASE_URL}/projects/${p.slug}`)] }) });
   if (!res.ok) throw new Error(`IndexNow answered ${res.status}.`);
   return "Sent to Bing and the other IndexNow search engines. Google reads the sitemap instead.";
+}));
+app.get("/admin/news", c => { news.ensureFeeds(); return html(c, <V.News x={x(c)} />); });
+app.post("/admin/news/find", act("/admin/news", async () => { const n = await news.readFeeds(), made = await news.writeNews(2); return made ? `Drafted ${made} ${made === 1 ? "story" : "stories"}.` : n ? "New items came in, but nothing worth a story." : "Nothing new since last time."; }));
+app.post("/admin/news/settings", act("/admin/news", c => { if (["off", "draft", "auto"].includes(s(c, "mode"))) setSetting("news_mode", s(c, "mode")); setSetting("news_daily", String(Math.max(1, Math.min(12, Number(s(c, "daily")) || 3)))); return "Saved."; }));
+app.post("/admin/news/feeds", act("/admin/news", c => { const url = s(c, "url"), name = s(c, "name"); if (!name || !/^https:\/\/[^\s]+$/.test(url)) throw new Error("Give the source a name and an https feed address."); run("INSERT OR IGNORE INTO feeds(name,url) VALUES(?,?)", name, url); return `${name} added.`; }));
+app.post("/admin/news/feeds/:id", act("/admin/news", c => { if (s(c, "do") === "delete") { run("DELETE FROM feeds WHERE id=?", id(c)); return "Source removed."; } run("UPDATE feeds SET enabled=1-enabled WHERE id=?", id(c)); return "Saved."; }));
+app.post("/admin/news/new", act("/admin/news", c => { if (!s(c, "title") || !s(c, "body")) throw new Error("A story needs a headline and some text."); news.saveArticle({ title: s(c, "title"), dek: s(c, "dek"), body: s(c, "body"), why: "", topic: "Tools", sources: [] }, "draft"); return "Saved as a draft."; }));
+app.get("/admin/news/:id/preview", c => { const a = news.articleById(id(c)); return a ? html(c, <ArticlePage a={a} preview />) : back(c, "/admin/news"); });
+app.post("/admin/news/:id", act("/admin/news", c => {
+  const a = news.articleById(id(c)), what = s(c, "do"); if (!a) throw new Error("That story was already deleted.");
+  if (what === "delete") { run("DELETE FROM articles WHERE id=?", a.id); return "Deleted."; } if (what === "hide") { run("UPDATE articles SET status='draft', updated_at=? WHERE id=?", now(), a.id); return "Taken off the site."; }
+  if (!s(c, "title") || !s(c, "body")) throw new Error("A story needs a headline and some text."); const topic = news.TOPICS.includes(s(c, "topic")) ? s(c, "topic") : a.topic, live = what === "publish" || a.status === "live";
+  run("UPDATE articles SET title=?, dek=?, body=?, why=?, topic=?, status=?, automatic=0, published_at=coalesce(published_at,?), updated_at=? WHERE id=?", s(c, "title"), s(c, "dek"), s(c, "body").replace(/\r/g, ""), s(c, "why"), topic, live ? "live" : "draft", live ? now() : null, now(), a.id);
+  if (what === "publish") log(who(c), `Published the story: ${s(c, "title")}`); return what === "publish" ? "It’s live." : "Saved.";
 }));
 app.get("/admin/activity", c => html(c, <V.Activity x={x(c)} />));
 

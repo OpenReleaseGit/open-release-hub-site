@@ -36,12 +36,12 @@ void main(){
   vec3 c = vO.z>.5 ? vec3(.995,.995,.98) : vO.z<-.5 ? mix(ink,lime,vTint) : lime;
   float shade = vO.z<-.5 && vTint<.5 ? .75+.5*d : .62+.47*d;
   c = c*shade + s*(vO.z<-.5 ? .30 : .08);
-  gl_FragColor = vec4(min(c,1.),1.);
+  gl_FragColor = vec4(pow(clamp(c,0.,1.),vec3(2.2))*1.5,1.);
 }` })); tiles.frustumCulled = false;
   const shadow = new Mesh(geo, new ShaderMaterial({ uniforms, transparent: true, depthWrite: false, vertexShader: `${TILE}
 varying float vA; void main(){ vec3 at; mat3 m = pose(at); vec3 q = m*(position*uCell*1.22)+at; float up = q.z; q.xy += vec2(.42,-.62)*(up+uCell*.16); q.z = .002; vA = .20*(1.-smoothstep(0.,uCell*16.,at.z)); gl_Position = projectionMatrix*modelViewMatrix*vec4(q,1.); }`,
     fragmentShader: `precision mediump float; varying float vA; void main(){ gl_FragColor = vec4(.06,.07,.05,vA); }` })); shadow.frustumCulled = false; shadow.renderOrder = 1; tiles.renderOrder = 2;
-  const ground = new Mesh(new PlaneGeometry(900, 900), new MeshBasicMaterial({ color: new Color().setHex(0xeeefe9) })); ground.position.z = -.02;
+  const ground = new Mesh(new PlaneGeometry(900, 900), new MeshBasicMaterial({ color: new Color().setHex(0xeeefe9).multiplyScalar(1.35) })); ground.position.z = -.02;
   group.add(ground, shadow, tiles);
   for (let i = 0; i < count; i++) state.set([(i % cols - (cols - 1) / 2) * cell, ((rows - 1) / 2 - Math.floor(i / cols)) * cell, 0, 0, .70710678, .70710678, 0, 0, 0, 0, 0, Math.random()], i * STRIDE);
 

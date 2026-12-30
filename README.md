@@ -9,7 +9,7 @@ bun install
 bun run demo
 ```
 
-Open http://127.0.0.1:4310. The preview fills itself with sample projects from `demo/` and sends nothing. The real site never reads that folder: its projects come only from GitHub and your approval.
+Open http://127.0.0.1:4310. The preview fills itself with sample projects and news from `demo/` and sends nothing. The real site never reads that folder: its projects come only from GitHub and your approval, and its news from the feeds you choose.
 
 ## Put it online
 
@@ -57,11 +57,25 @@ This uses OpenAI's Sign in with ChatGPT flow for open-source apps, so AI work ru
 
 An automatic reply goes out only when the AI is sure enough, finds no risk, links nowhere but here and your GitHub, and stays under the daily limit. Everything else waits in the inbox. If a platform fails midway, the hub asks you to check instead of risking a double post.
 
-## The home page, the wall and Blood
+## News
 
-The home page is one unbroken shot of the icon, scrubbed by scroll or set off by holding and letting go. It lives in `client/home.ts` and names no projects. The projects pages draw each project on a wall of arrow tiles (`client/wall.ts`, `client/gallery.ts`). Without WebGL, on a data saver or with reduced motion, visitors get plain posters with the same words and links.
+The hub reads RSS and Atom feeds every two hours, picks what matters to people who run their own software, and writes short stories with links to their sources. It works from headlines and summaries only and needs ChatGPT connected. By default every story waits under **News** in the admin until you publish it. You can let it publish by itself, and those stories say so on the page. A story with no source is thrown away.
 
-Every tile sits on its own spring. That physics lives in `kernel/`, written twice: in Blood for WebAssembly and in TypeScript. Blood is a pre-alpha language, so the TypeScript one runs unless you build the other:
+Only the OpenAI feed was checked when this was built. The others are listed with any error they return, and you can add your own.
+
+## The 3D pages and Blood
+
+| Page | File | What it does |
+| --- | --- | --- |
+| Home | `client/home.ts` | One film scrubbed by scroll, or played by holding the glass and letting go. It names no projects |
+| Projects | `client/monuments.ts` | Each project's drawing cast in glass and standing on water |
+| News | `client/news.ts` | A light sculpture grown from each story's address, so it's always the same one |
+| Lab | `client/lab.ts` | Type a word and four worlds spell it. Share one with `/lab?say=hello` |
+| About | `client/about.ts` | The icon comes apart as you read |
+
+They share a stage (`stage.ts`: HDR, bloom, lens and film grain, and it lowers sharpness on slower machines), a lake, glass, a city and a swarm. Without WebGL, on a data saver or with reduced motion, visitors get the same words and links as plain pages.
+
+In the Lab's wall, every tile sits on its own spring. That physics lives in `kernel/`, written twice: in Blood for WebAssembly and in TypeScript. Blood is a pre-alpha language, so the TypeScript one runs unless you build the other:
 
 ```bash
 bun run build:blood   # needs Blood, Clang and wasm-ld; checks both give the same result
@@ -78,4 +92,4 @@ bun test
 bun run typecheck
 ```
 
-Every shape starts as a small drawing in `src/glyphs.ts`. White parts turn graphite on the wall and lime parts stay lime. Add one there and it works as an icon, a share image and a picture on the wall.
+Every project starts as a small drawing in `src/glyphs.ts`. White parts become clear glass and lime parts become lime glass. Add one there and it works as an icon, a share image and a sculpture.

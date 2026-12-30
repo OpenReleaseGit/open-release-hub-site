@@ -37,6 +37,12 @@ CREATE TABLE inbox(
   received_at TEXT NOT NULL, replied_at TEXT, automatic INTEGER NOT NULL DEFAULT 0, UNIQUE(channel_id, remote_id));
 CREATE TABLE rules(id INTEGER PRIMARY KEY, channel_id INTEGER REFERENCES channels(id) ON DELETE CASCADE, words TEXT NOT NULL, action TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
 CREATE TABLE activity(id INTEGER PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL, text TEXT NOT NULL, level TEXT NOT NULL DEFAULT 'info');
+`, `
+CREATE TABLE articles(id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE, title TEXT NOT NULL, dek TEXT NOT NULL DEFAULT '', body TEXT NOT NULL, why TEXT NOT NULL DEFAULT '', topic TEXT NOT NULL DEFAULT 'Tools',
+  sources TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'draft', automatic INTEGER NOT NULL DEFAULT 0, published_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE INDEX articles_live ON articles(status, published_at);
+CREATE TABLE feeds(id INTEGER PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL UNIQUE, enabled INTEGER NOT NULL DEFAULT 1, error TEXT NOT NULL DEFAULT '', checked_at TEXT);
+CREATE TABLE feed_items(url TEXT PRIMARY KEY, feed_id INTEGER NOT NULL REFERENCES feeds(id) ON DELETE CASCADE, title TEXT NOT NULL, excerpt TEXT NOT NULL DEFAULT '', published_at TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0);
 `];
 const at = (db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
 for (let i = at; i < migrations.length; i++) db.transaction(() => { db.exec(migrations[i]!); db.exec(`PRAGMA user_version=${i + 1}`); })();

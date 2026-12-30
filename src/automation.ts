@@ -7,6 +7,7 @@ import { aiReady } from "./chatgpt.ts";
 import { clip, considerReply, writePost, type Verdict } from "./ai.ts";
 import { BASE_URL, DEMO, GITHUB_OWNER } from "./config.ts";
 import { syncGitHub } from "./github.ts";
+import { newsTick } from "./news.ts";
 
 /* ---------- Channels ---------- */
 export const channelCreds = (ch: Row): Creds => JSON.parse(open(ch.creds, `channel:${ch.platform}`));
@@ -154,6 +155,7 @@ export async function tick() {
     if (every("github", Number(setting("sync_minutes", "30")))) await syncGitHub().catch(() => {});
     if (setting("autopilot", "1") === "1") {
       await announceReleases();
+      if (every("news", 120)) await newsTick().catch(e => log("News", errorText(e), "error"));
       if (every("inbox", 5)) for (const ch of all("SELECT * FROM channels WHERE enabled=1")) await pollChannel(ch);
       for (const { id } of all("SELECT i.id FROM inbox i JOIN channels c ON c.id=i.channel_id WHERE i.status='new' AND c.enabled=1 AND c.reply_mode<>'off' ORDER BY i.received_at LIMIT 10")) await triage(id);
     }

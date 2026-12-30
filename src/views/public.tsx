@@ -8,6 +8,7 @@ import { AUDIENCES, downloadsFor, live, releasesOf, type Project } from "../proj
 import { GLYPHS, SYMBOL_ARROW, SYMBOL_RING, glyphSvg, guessGlyph } from "../glyphs.ts";
 import { renderMarkdown } from "../markdown.ts";
 import { all, setting } from "../db.ts";
+import { liveNews, type Article } from "../news.ts";
 
 const css = readFileSync(join(ROOT, "client/site.css"), "utf8").replace(/\n\s*/g, "");
 const GH = `https://github.com/${GITHUB_OWNER}`;
@@ -19,17 +20,17 @@ export const Icon = ({ id }: { id: string }) => <svg class="ico" viewBox="0 0 10
 const ld = (o: unknown) => <script type="application/ld+json">{raw(JSON.stringify(o).replace(/</g, "\\u003c"))}</script>;
 
 const ORG = { "@type": "Organization", "@id": `${BASE_URL}/#org`, name: "OpenRelease", url: BASE_URL, logo: `${BASE_URL}/icon-512.png`, sameAs: [GH] };
-interface Page { path: string; title: string; description: string; og?: string; ld?: unknown[]; body?: string; scene?: { file: "home.js" | "gallery.js"; data: Record<string, unknown> }; children?: Child; noindex?: boolean; nav?: string; foot?: boolean }
+interface Page { path: string; title: string; description: string; og?: string; ld?: unknown[]; body?: string; scene?: { file: "home.js" | "monuments.js" | "news.js" | "about.js" | "lab.js"; data: Record<string, unknown> }; children?: Child; noindex?: boolean; nav?: string; foot?: boolean }
 const art = (id: string) => (GLYPHS[id] ?? GLYPHS.code!).svg;
 const json = (o: unknown) => raw(JSON.stringify(o).replace(/</g, "\\u003c"));
 
 function Layout(o: Page) {
   const url = BASE_URL + (o.path === "/" ? "/" : o.path), img = `${BASE_URL}/og/${o.og ?? "home"}.jpg`;
-  return <html lang="en" class={o.body === "wallpage" ? "wallpage" : undefined}><head>
+  return <html lang="en"><head>
     <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>{o.title}</title><meta name="description" content={o.description} />
     {o.noindex ? <meta name="robots" content="noindex" /> : <><link rel="canonical" href={url} /><meta name="robots" content="max-image-preview:large,max-snippet:-1" /></>}
-    <meta name="theme-color" content={o.path === "/" ? "#D2FF15" : "#eeefe9"} />
+    <meta name="theme-color" content="#050708" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" /><link rel="apple-touch-icon" href="/icon-180.png" /><link rel="manifest" href="/site.webmanifest" />
     <link rel="alternate" type="application/atom+xml" title="OpenRelease releases" href="/feed.xml" />
     <link rel="preload" href="/fonts/inter-700Bold.woff2" as="font" type="font/woff2" crossorigin="" />
@@ -43,34 +44,36 @@ function Layout(o: Page) {
     <script type="module" src={asset("main.js")}></script>
   </head><body class={o.body}>
     <a class="skip" href="#main">Skip to content</a>
-    {o.scene ? <><canvas id="stage" aria-hidden="true"></canvas><script type="application/json" id="scene" data-src={asset(o.scene.file)}>{json({ ...o.scene.data, kernel: asset("blood.wasm", true) })}</script></> : null}
+    {o.scene ? <><canvas id="stage" aria-hidden="true"></canvas><svg class="wait" viewBox="0 0 100 100" aria-hidden="true"><path d={SYMBOL_RING} /><path d={SYMBOL_ARROW} /></svg><script type="application/json" id="scene" data-src={asset(o.scene.file)}>{json({ ...o.scene.data, kernel: asset("blood.wasm", true) })}</script></> : null}
     <header class="top"><a class="mark" href="/" aria-label="OpenRelease home"><svg viewBox="0 0 100 100" aria-hidden="true"><path d={SYMBOL_RING} /><path d={SYMBOL_ARROW} /></svg></a>
-      <nav aria-label="Main"><a href="/projects" aria-current={o.nav === "projects" ? "page" : undefined}>Projects</a><a href="/releases" aria-current={o.nav === "releases" ? "page" : undefined}>Releases</a><a href={GH}>GitHub</a></nav></header>
+      <nav aria-label="Main">{NAV.map(([k, l]) => <a href={`/${k}`} aria-current={o.nav === k ? "page" : undefined}>{l}</a>)}<a href={GH}>GitHub</a></nav><button class="burger" type="button">Menu</button></header>
+    <dialog class="menu" aria-label="Menu"><button type="button">Close</button><nav>{NAV.map(([k, l]) => <a href={`/${k}`}>{l}</a>)}<a href={GH}>GitHub</a></nav></dialog>
     <main id="main">{o.children}</main>
     {o.foot === false ? null : <footer class="foot"><Links /></footer>}
   </body></html>;
 }
-const Links = () => <div class="base"><span>OpenRelease</span>{live().length ? Object.entries(AUDIENCES).filter(([k]) => live().some(p => p.audience === k)).map(([k, a]) => <a href={`/for/${k}`}>{a.name}</a>) : null}<a href="/releases">Releases</a><a href={GH}>GitHub</a></div>;
+const NAV = [["projects", "Projects"], ["news", "News"], ["lab", "Lab"], ["about", "About"]] as const;
+const Links = () => <div class="base"><span>OpenRelease</span>{live().length ? Object.entries(AUDIENCES).filter(([k]) => live().some(p => p.audience === k)).map(([k, a]) => <a href={`/for/${k}`}>{a.name}</a>) : null}<a href="/news">News</a><a href="/lab">Lab</a><a href="/about">About</a><a href="/releases">Releases</a><a href={GH}>GitHub</a></div>;
 const itemList = (list: Project[]) => ({ "@type": "ItemList", itemListElement: list.map((p, i) => ({ "@type": "ListItem", position: i + 1, url: `${BASE_URL}/projects/${p.slug}`, name: p.title })) });
 const crumbs = (...c: [string, string][]) => ({ "@type": "BreadcrumbList", itemListElement: c.map(([name, path], i) => ({ "@type": "ListItem", position: i + 1, name, item: BASE_URL + path })) });
 const MainButton = ({ p }: { p: Project }) => { const d = downloadsFor(p)[0]!;
   return d.kind === "source" && p.content.steps?.length ? <a class="btn" href={`/projects/${p.slug}#install`}>Set it up</a> : <a class="btn" href={`/get/${p.slug}/0`} rel="nofollow">{d.kind === "source" ? "Get the source" : d.platform ? `Download for ${d.platform}` : "Download"}</a>; };
-const Flat = ({ id }: { id: string }) => <svg class="flat" viewBox="0 0 100 100" aria-hidden="true">{raw(art(id).replaceAll("#fff", "#101113"))}</svg>;
+const Flat = ({ id }: { id: string }) => <svg class="still" viewBox="0 0 100 100" aria-hidden="true">{raw(art(id))}</svg>;
 
-/** The home page is the icon and nothing else. It names no projects, so it never needs editing when they change. */
+/** The home page is a film about the icon. It names no projects, so it never needs editing when they change. */
 export function Home() {
-  const mark = (c?: string) => <svg class={c} viewBox="0 0 100 100" aria-hidden="true" fill="#101113"><path d={SYMBOL_RING} /><path d={SYMBOL_ARROW} /></svg>;
+  const mark = (c?: string) => <svg class={c} viewBox="0 0 100 100" aria-hidden="true"><path d={SYMBOL_RING} /><path d={SYMBOL_ARROW} /></svg>;
   return <Layout path="/" body="home" foot={false} title="OpenRelease: apps you can download and take apart" description="OpenRelease builds apps for creators, home labs and small businesses, then lets them go. Download one, read the source and make it yours."
-    scene={{ file: "home.js", data: { ring: `<path d="${SYMBOL_RING}"/><path d="${SYMBOL_ARROW}" fill="#D2FF15"/>` } }} ld={[ORG, { "@type": "WebSite", "@id": `${BASE_URL}/#site`, url: BASE_URL, name: "OpenRelease", publisher: { "@id": ORG["@id"] } }]}>
-    <div class="trip"><section class="poster"><h1 class="sr">OpenRelease</h1>{mark()}</section><section class="poster b2"><p>We build apps</p></section><section class="poster b3"><p>then we let them go</p></section>
+    scene={{ file: "home.js", data: {} }} ld={[ORG, { "@type": "WebSite", "@id": `${BASE_URL}/#site`, url: BASE_URL, name: "OpenRelease", publisher: { "@id": ORG["@id"] } }]}>
+    <div class="trip"><section class="poster" id="ring"><h1 class="sr">OpenRelease</h1>{mark()}</section><section class="poster b2"><p>We build apps</p></section><section class="poster b3"><p>then we let them go</p></section>
       <section class="poster end">{mark("big")}<a class="take" href="/projects">Take one</a><Links /></section></div>
-    <button id="hold" type="button">Hold, then let go</button><svg id="dial" viewBox="0 0 56 56" aria-hidden="true"><g><circle cx="28" cy="28" r="24" /><circle cx="28" cy="28" r="24" /></g></svg>
+    <button id="hold" type="button">Hold, then let go</button><button id="sound" type="button" aria-pressed="false">Sound off</button><svg id="dial" viewBox="0 0 56 56" aria-hidden="true"><g><circle cx="28" cy="28" r="24" /><circle cx="28" cy="28" r="24" /></g></svg>
   </Layout>;
 }
 export function ProjectsPage({ audience }: { audience?: string }) {
   const everything = live(), a = audience ? AUDIENCES[audience] : undefined, list = a ? everything.filter(p => p.audience === audience) : everything, path = a ? `/for/${audience}` : "/projects", ids = [...new Set(["symbol", ...list.map(glyphOf)])];
-  return <Layout path={path} body="wallpage" nav="projects" noindex={!list.length} title={a ? `${a.h1} | OpenRelease` : "All projects | OpenRelease"} description={a?.description ?? "Every OpenRelease app, one screen each: desktop tools, Home Assistant add-ons, TV apps and self-hosted software. Download links, guides and source code."}
-    scene={{ file: "gallery.js", data: { glyphs: Object.fromEntries(ids.map(g => [g, art(g)])) } }} ld={[ORG, { "@type": "CollectionPage", url: BASE_URL + path, name: a?.h1 ?? "All projects", mainEntity: itemList(list) }, crumbs(["Home", "/"], [a?.name ?? "Projects", path])]}>
+  return <Layout path={path} nav="projects" noindex={!list.length} title={a ? `${a.h1} | OpenRelease` : "All projects | OpenRelease"} description={a?.description ?? "Every OpenRelease app, one screen each: desktop tools, Home Assistant add-ons, TV apps and self-hosted software. Download links, guides and source code."}
+    scene={{ file: "monuments.js", data: { glyphs: Object.fromEntries(ids.map(g => [g, art(g)])) } }} ld={[ORG, { "@type": "CollectionPage", url: BASE_URL + path, name: a?.h1 ?? "All projects", mainEntity: itemList(list) }, crumbs(["Home", "/"], [a?.name ?? "Projects", path])]}>
     <h1 class="sr">{a?.h1 ?? "All projects"}</h1>
     {list.length ? list.map(p => <section class="stop" data-glyph={glyphOf(p)}><Flat id={glyphOf(p)} /><a class="slab" href={`/projects/${p.slug}`}><strong style={`--n:${p.title.length}`}>{p.title}</strong><span>{p.tagline}</span></a></section>)
       : <section class="stop" data-glyph="symbol"><Flat id="symbol" /><a class="slab" href={GH}><strong style="--n:15">Nothing out yet</strong><span>The first ones will land here. Until then, watch the work on GitHub.</span></a></section>}
@@ -82,10 +85,10 @@ export function ProjectPage({ p }: { p: Project }) {
   const c = p.content, dl = downloadsFor(p), rel = releasesOf(p.id, 3), v = rel.find(r => !r.prerelease), url = `${BASE_URL}/projects/${p.slug}`, g = glyphOf(p);
   const everything = live(), at = everything.findIndex(x => x.id === p.id), next = everything.length > 1 ? everything[(at + 1) % everything.length]! : undefined, aud = AUDIENCES[p.audience];
   const app = { "@type": "SoftwareApplication", "@id": `${url}#app`, name: p.title, description: c.seoDescription ?? p.tagline, url, applicationCategory: c.category ?? "UtilitiesApplication", operatingSystem: c.platforms, softwareVersion: v?.tag, dateModified: p.pushed_at ?? undefined, image: `${BASE_URL}/og/${p.slug}.jpg`, downloadUrl: `${BASE_URL}/get/${p.slug}/0`, license: p.license ? `https://spdx.org/licenses/${p.license}` : undefined, author: { "@id": ORG["@id"] }, featureList: c.features?.map(f => f.title) };
-  return <Layout path={`/projects/${p.slug}`} nav="projects" og={p.slug} title={c.seoTitle ?? `${p.title} | OpenRelease`} description={c.seoDescription ?? p.tagline} scene={{ file: "gallery.js", data: { glyphs: Object.fromEntries([g, ...(next ? [glyphOf(next)] : [])].map(x => [x, art(x)])) } }}
+  return <Layout path={`/projects/${p.slug}`} nav="projects" og={p.slug} title={c.seoTitle ?? `${p.title} | OpenRelease`} description={c.seoDescription ?? p.tagline} scene={{ file: "monuments.js", data: { glyphs: Object.fromEntries([g, ...(next ? [glyphOf(next)] : [])].map(x => [x, art(x)])) } }}
     ld={[ORG, app, { "@type": "SoftwareSourceCode", name: p.title, codeRepository: `https://github.com/${p.repo}`, programmingLanguage: p.language ?? undefined, targetProduct: { "@id": app["@id"] } }, crumbs(["Home", "/"], ["Projects", "/projects"], [p.title, `/projects/${p.slug}`]), ...(c.faq?.length ? [{ "@type": "FAQPage", mainEntity: c.faq.map(f => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) }] : [])]}>
     <section class="stop" data-glyph={g}><Flat id={g} /><div class="slab"><h1 style={`--n:${p.title.length}`}>{p.title}</h1><span>{p.tagline}</span><div class="acts"><MainButton p={p} /><a class="plain" href={`https://github.com/${p.repo}`}>Read the source on GitHub</a></div></div></section>
-    <section class="sheet"><p class="big">{c.summary ?? p.tagline}</p>
+    <section class="sheet"><p class="lead">{c.summary ?? p.tagline}</p>
       <dl class="facts">{([["Runs on", c.platforms], ["You need", c.requirements], ["Version", v?.tag], ["Updated", day(p.pushed_at)], ["Written in", p.language], ["License", p.license], ["Stars", p.stars ? String(p.stars) : ""]] as [string, string | undefined | null][]).filter(f => f[1]).map(([k, x]) => <div><dt>{k}</dt><dd>{x}</dd></div>)}{aud ? <div><dt>Made for</dt><dd><a href={`/for/${p.audience}`}>{aud.name}</a></dd></div> : null}</dl>
       {c.features?.length ? <div class="does">{c.features.map(f => <div><h3>{f.title}</h3><p>{f.text}</p></div>)}</div> : null}</section>
     <section class="go" id="install"><h2>Get it running</h2>{c.steps?.length ? <ol class="steps">{c.steps.map(s => <li><span>{s}</span></li>)}</ol> : null}
@@ -97,6 +100,35 @@ export function ProjectPage({ p }: { p: Project }) {
     {next ? <section class="stop" data-glyph={glyphOf(next)}><Flat id={glyphOf(next)} /><a class="slab" href={`/projects/${next.slug}`}><strong style={`--n:${next.title.length}`}>{next.title}</strong><span>{next.tagline}</span></a></section> : null}
   </Layout>;
 }
+const newsLd = (a: Article) => ({ "@type": "NewsArticle", headline: a.title, description: a.dek, datePublished: a.published_at, dateModified: a.updated_at, url: `${BASE_URL}/news/${a.slug}`, image: `${BASE_URL}/og/news-${a.slug}.jpg`, articleSection: a.topic, author: { "@id": ORG["@id"] }, publisher: { "@id": ORG["@id"] }, isBasedOn: a.sources.map(s => s.url) });
+export function NewsPage() {
+  const list = liveNews(), top = list.slice(0, 7), rest = list.slice(7);
+  return <Layout path="/news" nav="news" noindex={!list.length} title="AI news for people who run their own software | OpenRelease" description="Short, sourced AI news for creators, home labs and small businesses: open models, tools, security and what each one means for your own setup." scene={{ file: "news.js", data: {} }}
+    ld={[ORG, { "@type": "CollectionPage", url: `${BASE_URL}/news`, name: "AI news", mainEntity: { "@type": "ItemList", itemListElement: list.slice(0, 20).map((a, i) => ({ "@type": "ListItem", position: i + 1, url: `${BASE_URL}/news/${a.slug}`, name: a.title })) } }, crumbs(["Home", "/"], ["News", "/news"])]}>
+    <h1 class="sr">AI news</h1>
+    {top.length ? top.map(a => <a class="story" data-seed={a.slug} href={`/news/${a.slug}`}><h2>{a.title}</h2><p>{a.dek}</p><small>{a.topic}, <time datetime={a.published_at!}>{day(a.published_at)}</time></small></a>) : <section class="none" data-seed="quiet"><h1>Quiet so far</h1><p>AI news for people who run their own software starts here soon.</p></section>}
+    {rest.length ? <section class="older" data-dim>{rest.map(a => <a href={`/news/${a.slug}`}>{a.title}</a>)}</section> : null}
+  </Layout>;
+}
+export function ArticlePage({ a, preview }: { a: Article; preview?: boolean }) {
+  const more = liveNews(8).filter(x => x.id !== a.id).slice(0, 4);
+  return <Layout path={`/news/${a.slug}`} nav="news" noindex={preview} og={`news-${a.slug}`} title={`${a.title} | OpenRelease`} description={a.dek} scene={{ file: "news.js", data: {} }} ld={[ORG, newsLd(a), crumbs(["Home", "/"], ["News", "/news"], [a.title, `/news/${a.slug}`])]}>
+    <article><header class="read" data-seed={a.slug}><h1>{a.title}</h1><p>{a.dek}</p></header>
+      <div class="copy" data-dim>{a.body.split(/\n\n+/).map(p => <p>{p}</p>)}{a.why ? <p class="why">{a.why}</p> : null}
+        {a.sources.length ? <><h2>Where this comes from</h2><ul>{a.sources.map(s => <li><a href={s.url} rel="noopener nofollow">{s.title}</a>, {s.name}</li>)}</ul></> : null}
+        <p class="fine"><time datetime={a.published_at ?? a.created_at}>{day(a.published_at ?? a.created_at)}</time>. {a.sources.length ? (a.automatic ? "Written by AI from the sources above and published automatically. Spotted a mistake?" : "Written with AI from the sources above and approved by a person. Spotted a mistake?") : "Spotted a mistake?"} <a href={GH}>Tell us on GitHub</a>.</p></div></article>
+    {more.length ? <section class="older">{more.map(x => <a href={`/news/${x.slug}`}>{x.title}</a>)}</section> : null}
+  </Layout>;
+}
+export const LabPage = () => <Layout path="/lab" nav="lab" body="labpage" foot={false} title="Lab: type something, watch a city build it | OpenRelease" description="A browser playground. Type a word and see it rise as a night skyline, gather out of seventy thousand lights, or flip across a wall of arrows." scene={{ file: "lab.js", data: {} }} ld={[ORG, { "@type": "WebApplication", name: "OpenRelease Lab", url: `${BASE_URL}/lab`, applicationCategory: "MultimediaApplication", operatingSystem: "Any browser with WebGL" }, crumbs(["Home", "/"], ["Lab", "/lab"])]}>
+  <div class="lab"><h1 class="sr">Lab</h1><div class="none flatmsg"><h2>The Lab needs 3D</h2><p>It’s off because this browser has no WebGL, or because you’ve asked for less motion or data.</p></div>
+    <div class="ui"><form><label class="sr" for="say">Say something</label><input id="say" maxlength={40} value="hello" autocomplete="off" spellcheck={false} placeholder="Say something" enterkeyhint="go" /><button>Build it</button></form>
+      <div class="modes">{[["city", "City"], ["swarm", "Swarm"], ["wall", "Wall"], ["glass", "Glass"]].map(([k, l]) => <button type="button" data-mode={k} aria-pressed="false">{l}</button>)}<p id="note" role="status"></p></div></div></div></Layout>;
+export const AboutPage = () => <Layout path="/about" nav="about" title="About OpenRelease" description="OpenRelease makes apps for creators, home labs and small businesses, and links every one to its source. Here is how it works." scene={{ file: "about.js", data: {} }} ld={[ORG, { "@type": "AboutPage", url: `${BASE_URL}/about`, name: "About OpenRelease", about: { "@id": ORG["@id"] } }, crumbs(["Home", "/"], ["About", "/about"])]}>
+  <section class="say"><div><h1>We build what we needed</h1><p>Every app here started with a problem one of us ran into. It got fixed, then it got a name, then it got released.</p></div></section>
+  <section class="say"><div><h2>You can open it up</h2><p>Each project links to its source on GitHub. Read it, change it, run it on your own machine. The license on each repo says what you may do with it.</p></div></section>
+  <section class="say"><div><h2>Someone says yes first</h2><p>A project appears on this site only when its repo is public and one of us has approved it. If the repo goes private, the page goes too.</p></div></section>
+  <section class="say"><div><h2>Then it’s yours</h2><p>Tell us what broke by opening an issue on the project. Leave passwords and private details out of screenshots.</p><div class="acts"><a class="btn" href="/projects">See the projects</a><a class="plain" href={GH}>OpenRelease on GitHub</a></div></div></section></Layout>;
 export function latestReleases(n: number) {
   const list = live(), map = new Map(list.map(p => [p.id, p]));
   return all("SELECT * FROM releases ORDER BY published_at DESC LIMIT 400").filter(r => map.has(r.project_id)).slice(0, n).map(r => ({ r, p: map.get(r.project_id)! }));

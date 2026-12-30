@@ -1,0 +1,10 @@
+/** Off until asked for. A low swell while you hold, and a hit when you let go, made on the spot. */
+export function makeSound(button: HTMLButtonElement | null) {
+  let ctx: AudioContext | undefined, on = false, hum: { o: OscillatorNode[]; g: GainNode; f: BiquadFilterNode } | undefined;
+  button?.addEventListener("click", () => { on = !on; button.setAttribute("aria-pressed", String(on)); button.textContent = on ? "Sound on" : "Sound off"; if (on) { ctx ??= new AudioContext(); void ctx.resume(); if (!hum) { const g = ctx.createGain(), f = ctx.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 120; g.gain.value = 0; hum = { g, f, o: [55, 55.4, 82.5, 110.6].map(hz => { const o = ctx!.createOscillator(); o.type = "sawtooth"; o.frequency.value = hz; o.connect(f); o.start(); return o; }) }; f.connect(g).connect(ctx.destination); } } else if (hum && ctx) hum.g.gain.setTargetAtTime(0, ctx.currentTime, .1); });
+  return {
+    level(hold: number, speed: number) { if (!on || !ctx || !hum) return; const t = ctx.currentTime; hum.g.gain.setTargetAtTime(.012 + hold * .07 + speed * .05, t, .12); hum.f.frequency.setTargetAtTime(90 + hold * 900 + speed * 1100, t, .12); hum.o.forEach((o, i) => o.detune.setTargetAtTime(hold * 700 + i * 4, t, .15)); },
+    hit(power: number) { if (!on || !ctx) return; const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.setValueAtTime(130, t); o.frequency.exponentialRampToValueAtTime(28, t + .9); g.gain.setValueAtTime(.5 * power, t); g.gain.exponentialRampToValueAtTime(.001, t + 1.6); o.connect(g).connect(ctx.destination); o.start(); o.stop(t + 1.7);
+      const n = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), d = n.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 5); const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), h = ctx.createGain(); s.buffer = n; f.type = "highpass"; f.frequency.value = 2600; h.gain.value = .16 * power; s.connect(f).connect(h).connect(ctx.destination); s.start(); },
+  };
+}
