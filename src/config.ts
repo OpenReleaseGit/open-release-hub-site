@@ -1,0 +1,33 @@
+import { mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { randomBytes } from "node:crypto";
+
+const env = process.env;
+export const ROOT = resolve(import.meta.dir, "..");
+export const DATA_DIR = resolve(env.DATA_DIR ?? join(ROOT, "data"));
+mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+
+/** A secret from the environment, or one generated on first run and kept in the data folder. */
+function secret(name: string, file: string): string {
+  if (env[name]) return env[name]!;
+  const path = join(DATA_DIR, file);
+  if (existsSync(path)) return readFileSync(path, "utf8").trim();
+  const value = randomBytes(32).toString("base64url");
+  writeFileSync(path, value, { mode: 0o600 });
+  return value;
+}
+
+export const PORT = Number(env.PORT ?? 4310);
+export const HOST = env.HOST ?? "127.0.0.1";
+export const BASE_URL = (env.BASE_URL ?? `http://127.0.0.1:${PORT}`).replace(/\/+$/, "");
+export const SECURE = BASE_URL.startsWith("https://");
+export const DEMO = env.DEMO === "1";
+export const GITHUB_OWNER = env.GITHUB_OWNER ?? "OpenReleaseGit";
+export const APP_KEY = secret("APP_KEY", ".app-key");
+/** Needed once, to create the first admin account. Printed to the log until that account exists. */
+export const SETUP_TOKEN = secret("SETUP_TOKEN", ".setup-token");
+/** Only set these if OpenAI has issued you a registered website client. */
+export const OPENAI_CLIENT_ID = env.OPENAI_CLIENT_ID ?? "";
+export const OPENAI_CLIENT_SECRET = env.OPENAI_CLIENT_SECRET ?? "";
+/** Trust X-Forwarded-For only when a reverse proxy sits in front. */
+export const TRUST_PROXY = env.TRUST_PROXY === "1";

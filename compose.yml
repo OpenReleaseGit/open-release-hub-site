@@ -1,0 +1,10 @@
+services:
+  hub:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    # Only this machine can reach it. Point your HTTPS reverse proxy here.
+    ports: ["127.0.0.1:4310:4310"]
+    volumes: ["hub-data:/data"]
+volumes:
+  hub-data:

@@ -1,0 +1,31 @@
+{
+  "name": "openrelease-hub",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun run build && bun --watch src/server.ts",
+    "build": "bun scripts/build.ts",
+    "build:blood": "bun scripts/build-kernel.ts",
+    "start": "bun src/server.ts",
+    "demo": "bun run build && DEMO=1 DATA_DIR=./data-demo bun src/server.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "chatgpt:connect": "bun scripts/chatgpt-connect.ts"
+  },
+  "dependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "hono": "4",
+    "jose": "^6.3.1",
+    "jpeg-js": "^0.4.4",
+    "marked": "^18.4.5",
+    "sanitize-html": "^2.19.0",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "@types/sanitize-html": "^2.16.2",
+    "@types/three": "^0.188.0",
+    "typescript": "^7.1.2"
+  }
+}

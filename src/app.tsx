@@ -1,0 +1,255 @@
+import { Hono, type Context } from "hono";
+import { readFileSync, existsSync } from "node:fs";
+import { extname, join, normalize } from "node:path";
+import { BASE_URL, OPENAI_CLIENT_ID, ROOT, SECURE } from "./config.ts";
+import { all, errorText, getSecret, log, now, one, run, setSecret, setSetting, setting } from "./db.ts";
+import { bust, lookup, remember, type Cached } from "./cache.ts";
+import { hmac, same, token } from "./crypto.ts";
+import * as auth from "./auth.ts";
+import * as gpt from "./chatgpt.ts";
+import * as bot from "./automation.ts";
+import { cleanContent, draftPage, writePost } from "./ai.ts";
+import { syncGitHub } from "./github.ts";
+import { AUDIENCES, approve, byId, downloadsFor, isLive, live, liveBySlug, unpublish } from "./projects.ts";
+import { platform } from "./social/platforms.ts";
+import { shareImage } from "./og.ts";
+import { GLYPHS } from "./glyphs.ts";
+import { Home, NotFound, ProjectPage, ProjectsPage, ReleasesPage, latestReleases } from "./views/public.tsx";
+import * as V from "./views/admin.tsx";
+
+type Env = { Variables: { s: auth.Session; form: Record<string, any> } };
+export const app = new Hono<Env>();
+
+app.use(async (c, next) => {
+  await next();
+  const h = c.res.headers;
+  h.set("x-content-type-options", "nosniff"); h.set("referrer-policy", "strict-origin-when-cross-origin"); h.set("permissions-policy", "camera=(), microphone=(), geolocation=()"); h.set("cross-origin-opener-policy", "same-origin");
+  h.set("content-security-policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'inline-speculation-rules'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  if (SECURE) h.set("strict-transport-security", "max-age=31536000; includeSubDomains");
+});
+
+/* ---------- Public pages: rendered once, then served from memory ---------- */
+function send(c: Context, p: Cached, age = "public, max-age=0, must-revalidate") {
+  const h: Record<string, string> = { "content-type": p.type, etag: p.etag, "cache-control": age, vary: "accept-encoding" };
+  if (c.req.header("if-none-match")?.includes(p.etag)) return c.body(null, 304, h);
+  if (c.req.header("accept-encoding")?.includes("gzip")) return c.body(p.gz as any, p.status as any, { ...h, "content-encoding": "gzip" });
+  return c.body(p.body as any, p.status as any, h);
+}
+const HTML = "text/html; charset=utf-8";
+const page = (path: string, make: () => any) => (c: Context) => { const hit = lookup(path); return send(c, hit ?? remember(path, "<!doctype html>" + String(make()), HTML)); };
+const lost = (c: Context) => send(c, remember("404", "<!doctype html>" + String(<NotFound />), HTML, 404));
+app.get("/", page("/", () => <Home />));
+app.get("/projects", page("/projects", () => <ProjectsPage />));
+app.get("/releases", page("/releases", () => <ReleasesPage />));
+app.get("/for/:who", c => { const w = c.req.param("who"); return Object.hasOwn(AUDIENCES, w) ? page(`/for/${w}`, () => <ProjectsPage audience={w} />)(c) : lost(c); });
+app.get("/projects/:slug", c => { const p = liveBySlug(c.req.param("slug")); return p ? page(`/projects/${p.slug}`, () => <ProjectPage p={p} />)(c) : lost(c); });
+app.get("/get/:slug/:n", c => {
+  const p = liveBySlug(c.req.param("slug")), d = p && downloadsFor(p)[Number(c.req.param("n"))];
+  if (!p || !d) return lost(c);
+  if (c.req.method === "GET" && !/prefetch/.test(c.req.header("sec-purpose") ?? "")) run("INSERT INTO downloads VALUES(?,date('now'),1) ON CONFLICT(project_id,day) DO UPDATE SET count=count+1", p.id);
+  return c.redirect(d.url, 302);
+});
+app.get("/og/:file", c => { const m = /^([a-z0-9-]+)\.jpg$/.exec(c.req.param("file")), img = m && shareImage(m[1]!); return img ? c.body(img as any, 200, { "content-type": "image/jpeg", "cache-control": "public, max-age=3600" }) : lost(c); });
+const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+app.get("/sitemap.xml", c => {
+  const list = live(), u = (p: string, d?: string | null) => `<url><loc>${xml(BASE_URL + p)}</loc>${d ? `<lastmod>${d.slice(0, 10)}</lastmod>` : ""}</url>`, latest = list.map(p => p.updated_at).sort().pop();
+  return send(c, lookup("/sitemap.xml") ?? remember("/sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${u("/", latest)}${list.length ? u("/projects", latest) : ""}${latestReleases(1).length ? u("/releases") : ""}${Object.keys(AUDIENCES).filter(k => list.some(p => p.audience === k)).map(k => u(`/for/${k}`)).join("")}${list.map(p => u(`/projects/${p.slug}`, [p.pushed_at ?? "", p.approved_at ?? ""].sort().pop())).join("")}</urlset>`, "application/xml"));
+});
+app.get("/feed.xml", c => { const items = latestReleases(40); return send(c, lookup("/feed.xml") ?? remember("/feed.xml", `<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom"><title>OpenRelease releases</title><id>${BASE_URL}/</id><link href="${BASE_URL}/feed.xml" rel="self"/><link href="${BASE_URL}/releases"/><updated>${items[0]?.r.published_at ?? now()}</updated><author><name>OpenRelease</name></author>${items.map(({ r, p }) => `<entry><title>${xml(`${p.title} ${r.tag}`)}</title><id>${xml(r.url)}</id><link href="${BASE_URL}/projects/${p.slug}"/><updated>${r.published_at}</updated><content type="text">${xml((r.notes || "").slice(0, 4000))}</content></entry>`).join("")}</feed>`, "application/atom+xml")); });
+app.get("/robots.txt", c => c.text(`User-agent: *\nDisallow: /admin\nDisallow: /get/\n\nSitemap: ${BASE_URL}/sitemap.xml\n`));
+app.get("/llms.txt", c => c.text(`# OpenRelease\n\n> Apps for creators, home labs and small businesses, with their source on GitHub.\n\n## Projects\n\n${live().map(p => `- [${p.title}](${BASE_URL}/projects/${p.slug}): ${p.tagline}`).join("\n")}\n`));
+app.get("/site.webmanifest", c => c.json({ name: "OpenRelease", short_name: "OpenRelease", start_url: "/", display: "browser", background_color: "#101113", theme_color: "#101113", icons: [192, 512].map(s => ({ src: `/icon-${s}.png`, sizes: `${s}x${s}`, type: "image/png" })) }));
+app.get("/healthz", c => { one("SELECT 1"); return c.text("ok"); });
+app.get("/:key{[a-f0-9]{32}\\.txt}", c => (c.req.param("key") === `${setting("indexnow")}.txt` ? c.text(setting("indexnow")) : lost(c)));
+
+const TYPES: Record<string, string> = { ".js": "text/javascript", ".wasm": "application/wasm", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png", ".txt": "text/plain" };
+function file(c: Context, base: string, rel: string, forever: boolean) {
+  const path = normalize(join(base, rel));
+  if (!path.startsWith(base + "/") || !TYPES[extname(path)] || !existsSync(path)) return lost(c);
+  const enc = c.req.header("accept-encoding") ?? "", h: Record<string, string> = { "content-type": TYPES[extname(path)]!, "cache-control": forever ? "public, max-age=31536000, immutable" : "public, max-age=86400", vary: "accept-encoding" };
+  for (const [e, x] of [["br", ".br"], ["gzip", ".gz"]] as const) if (enc.includes(e) && existsSync(path + x)) return c.body(readFileSync(path + x) as any, 200, { ...h, "content-encoding": e });
+  return c.body(readFileSync(path) as any, 200, h);
+}
+app.get("/dist/:f", c => file(c, join(ROOT, "dist"), c.req.param("f"), true));
+app.get("/fonts/:f", c => file(c, join(ROOT, "public"), `fonts/${c.req.param("f")}`, true));
+app.get("/:f{icon.*}", c => file(c, join(ROOT, "public"), c.req.param("f"), false));
+
+/* ---------- GitHub webhook ---------- */
+app.post("/hooks/github", async c => {
+  const body = await c.req.text(), sig = c.req.header("x-hub-signature-256") ?? "", key = getSecret("github_hook");
+  if (!key || body.length > 5_000_000 || !same(sig, `sha256=${hmac(key, body)}`)) return c.text("Bad signature", 401);
+  setTimeout(() => syncGitHub("GitHub webhook").catch(() => {}), 1500);
+  return c.text("ok", 202);
+});
+
+/* ---------- Admin ---------- */
+const html = (c: Context, node: any, status = 200) => c.html("<!doctype html>" + String(node), status as any);
+const back = (c: Context, to: string, msg: { ok?: string; err?: string } = {}) => { const q = new URLSearchParams(msg as any).toString(); const [p, h] = to.split("#"); return c.redirect(`${p}${q ? `?${q}` : ""}${h ? `#${h}` : ""}`, 303); };
+app.use("/admin/*", async (c, next) => { c.header("cache-control", "no-store"); await next(); });
+const sameSite = (c: Context) => { const o = c.req.header("origin"); return !o || o === new URL(BASE_URL).origin; };
+
+app.get("/admin/setup", c => (auth.hasAdmin() ? c.redirect("/admin/login") : html(c, <V.Setup />)));
+app.post("/admin/setup", async c => {
+  const f = await c.req.parseBody(), wait = auth.blocked(c);
+  if (!sameSite(c)) return c.text("Refused", 403);
+  if (wait) return html(c, <V.Setup err={`Too many tries. Wait ${wait} seconds.`} />, 429);
+  try { await auth.createFirstAdmin(c, String(f.setup ?? "").trim(), String(f.email ?? "").trim(), String(f.password ?? "")); return c.redirect("/admin", 303); } catch (e) { return html(c, <V.Setup err={errorText(e)} />, 400); }
+});
+const canGpt = () => (gpt.hasWebsiteClient || gpt.isLoopback) && !!one("SELECT 1 FROM admins WHERE chatgpt_sub IS NOT NULL");
+app.get("/admin/login", c => (auth.hasAdmin() ? html(c, <V.Login chatgpt={canGpt()} err={c.req.query("err")} />) : c.redirect("/admin/setup")));
+app.post("/admin/login", async c => {
+  if (!sameSite(c)) return c.text("Refused", 403);
+  const f = await c.req.parseBody(), wait = auth.blocked(c);
+  if (wait) return html(c, <V.Login chatgpt={canGpt()} err={`Too many tries. Wait ${wait} seconds.`} />, 429);
+  return (await auth.login(c, String(f.email ?? "").trim(), String(f.password ?? ""))) ? c.redirect("/admin", 303) : html(c, <V.Login chatgpt={canGpt()} err="That email and password don’t match." />, 401);
+});
+
+/* Sign in with ChatGPT. The attempt lives in memory and is tied to this browser by a cookie. */
+const attempts = new Map<string, gpt.Attempt>();
+function begin(c: Context, purpose: "link" | "login", adminId?: number) {
+  const website = gpt.hasWebsiteClient && !gpt.isLoopback;
+  const { url, attempt } = gpt.beginAuth({ purpose, adminId, host: gpt.hostId(), redirect: gpt.redirectUri(), website, clientId: website ? OPENAI_CLIENT_ID : setting("chatgpt_client") || undefined });
+  for (const [k, a] of attempts) if (Date.now() - a.at > 600_000) attempts.delete(k);
+  attempts.set(attempt.state, attempt);
+  c.header("set-cookie", `hub_oauth=${attempt.state}; HttpOnly; SameSite=Lax; Path=${gpt.CALLBACK_PATH}; Max-Age=600${SECURE ? "; Secure" : ""}`, { append: true });
+  return c.redirect(url);
+}
+app.get("/admin/chatgpt/login", c => (canGpt() ? begin(c, "login") : c.redirect("/admin/login")));
+app.get(gpt.CALLBACK_PATH, async c => {
+  const q = new URL(c.req.url).searchParams, state = q.get("state") ?? "", a = attempts.get(state);
+  const fail = (m: string) => (a?.purpose === "link" ? back(c, "/admin/settings", { err: m }) : back(c, "/admin/login", { err: m }));
+  if (!a || !(c.req.header("cookie") ?? "").includes(`hub_oauth=${state}`)) return fail("That sign-in expired. Start again.");
+  attempts.delete(state);
+  try {
+    const cred = await gpt.finishAuth(a, q, gpt.hostId());
+    if (a.purpose === "login") {
+      const admin = one("SELECT id,email FROM admins WHERE chatgpt_sub=?", cred.sub);
+      if (!admin) return fail("That ChatGPT account isn’t linked to an admin here. Sign in with your password first.");
+      auth.start(c, admin.id); return c.redirect("/admin", 303);
+    }
+    const s = auth.session(c);
+    if (!s || s.admin.id !== a.adminId) return fail("Sign in again, then connect ChatGPT.");
+    gpt.saveConnection(cred); setSetting("chatgpt_client", cred.client_id);
+    run("UPDATE admins SET chatgpt_sub=? WHERE id=?", cred.sub, s.admin.id);
+    log(s.admin.email, `Connected ChatGPT${cred.email ? ` as ${cred.email}` : ""}`);
+    return back(c, "/admin/settings", { ok: "ChatGPT is connected." });
+  } catch (e) { return fail(errorText(e)); }
+});
+
+// Everything below needs a session, and every change needs this session's token.
+app.use("/admin/*", guard); app.use("/admin", guard);
+async function guard(c: Context<Env>, next: () => Promise<void>) {
+  c.header("cache-control", "no-store");
+  const s = auth.session(c);
+  if (!s) return c.redirect(auth.hasAdmin() ? "/admin/login" : "/admin/setup");
+  c.set("s", s);
+  if (c.req.method === "POST") {
+    const f = await c.req.parseBody({ all: true });
+    if (!sameSite(c) || !same(String(f._csrf ?? ""), s.csrf)) return c.text("This form expired. Go back, reload and try again.", 403);
+    c.set("form", f);
+  }
+  await next();
+  if (c.req.method === "POST") bust();
+}
+const x = (c: Context<Env>): V.Ctx => ({ s: c.get("s"), path: new URL(c.req.url).pathname, ok: c.req.query("ok"), err: c.req.query("err") });
+const s = (c: Context<Env>, k: string) => { const v = c.get("form")[k]; return String((Array.isArray(v) ? v[0] : v) ?? "").trim(); };
+const who = (c: Context<Env>) => c.get("s").admin.email;
+/** Run a change, then return to `to` with what happened. */
+const act = (to: string | ((c: Context<Env>) => string), fn: (c: Context<Env>) => Promise<string | void> | string | void) => async (c: Context<Env>) => {
+  const dest = typeof to === "string" ? to : to(c);
+  try { const ok = await fn(c); return back(c, dest, ok ? { ok } : {}); } catch (e) { return back(c, dest, { err: errorText(e) }); }
+};
+const id = (c: Context<Env>) => Number(c.req.param("id"));
+const proj = (c: Context<Env>) => `/admin/projects/${id(c)}`;
+
+app.get("/admin", c => html(c, <V.Overview x={x(c)} />));
+app.post("/admin/logout", c => { auth.logout(c); return c.redirect("/admin/login", 303); });
+app.post("/admin/autopilot", act("/admin", c => { const on = setting("autopilot", "1") === "1"; setSetting("autopilot", on ? "0" : "1"); log(who(c), on ? "Paused automation" : "Resumed automation"); return on ? "Automation paused." : "Automation resumed."; }));
+app.get("/admin/projects", c => html(c, <V.Projects x={x(c)} />));
+app.post("/admin/sync", act("/admin/projects", async c => (await syncGitHub(who(c))) + "."));
+app.get("/admin/projects/:id", c => { const p = byId(id(c)); return p ? html(c, <V.ProjectEdit x={x(c)} p={p} />) : back(c, "/admin/projects", { err: "That project no longer exists." }); });
+app.get("/admin/projects/:id/preview", c => { const p = byId(id(c)); return p ? html(c, <ProjectPage p={p} />) : back(c, "/admin/projects"); });
+app.post("/admin/projects/:id/approve", act(proj, c => { approve(id(c), who(c)); return "It’s live."; }));
+app.post("/admin/projects/:id/unpublish", act(proj, c => { unpublish(id(c), who(c)); return "Taken off the public site."; }));
+app.post("/admin/projects/:id/draft", act(proj, async c => { await draftPage(id(c), s(c, "note")); return "The draft is ready to review."; }));
+app.post("/admin/projects/:id/draft/apply", act(proj, c => { const p = byId(id(c)); if (!p?.draft) throw new Error("There’s no draft to use."); run("UPDATE projects SET content=?, draft=NULL, updated_at=? WHERE id=?", JSON.stringify({ ...p.content, ...p.draft }), now(), p.id); log(who(c), `Used an AI draft for ${p.title}`); return "The draft is now the page text."; }));
+app.post("/admin/projects/:id/draft/discard", act(proj, c => { run("UPDATE projects SET draft=NULL WHERE id=?", id(c)); return "Draft discarded."; }));
+app.post("/admin/projects/:id", act(proj, c => {
+  const pairs = (k: string) => s(c, k).split("\n").map(l => { const i = l.indexOf("|"); return i > 0 ? [l.slice(0, i).trim(), l.slice(i + 1).trim()] as const : null; }).filter(p => p !== null);
+  const bad = ["features", "faq"].find(k => s(c, k).split("\n").some(l => l.trim() && !l.includes("|")));
+  if (bad) throw new Error(`Every line under ${bad === "faq" ? "Questions" : "Features"} needs a | between its two parts. Nothing was saved.`);
+  const dl = s(c, "download_url"); if (dl && !/^https:\/\//.test(dl)) throw new Error("The download link must start with https://. Nothing was saved.");
+  const content = cleanContent({ title: s(c, "title"), tagline: s(c, "tagline"), summary: s(c, "summary"), seoTitle: s(c, "seoTitle"), seoDescription: s(c, "seoDescription"), platforms: s(c, "platforms"), requirements: s(c, "requirements"), category: s(c, "category"), features: pairs("features").map(([title, text]) => ({ title, text })), faq: pairs("faq").map(([q, a]) => ({ q, a })), steps: s(c, "steps").split("\n").filter(l => l.trim()) });
+  for (const k of Object.keys(content) as (keyof typeof content)[]) if (content[k] === "") delete content[k];
+  run("UPDATE projects SET content=?, audience=?, rank=?, glyph=?, download_url=?, updated_at=? WHERE id=?", JSON.stringify(content), Object.hasOwn(AUDIENCES, s(c, "audience")) ? s(c, "audience") : "", Math.max(1, Number(s(c, "rank")) || 100), Object.hasOwn(GLYPHS, s(c, "glyph")) ? s(c, "glyph") : "", dl || null, now(), id(c));
+  return "Saved.";
+}));
+
+app.get("/admin/posts", c => html(c, <V.Posts x={x(c)} />));
+const due = (v: string) => { if (!v) return null; const d = new Date(v); if (isNaN(+d)) throw new Error("That date isn’t valid."); return d.toISOString(); };
+app.post("/admin/posts", act("/admin/posts", async c => {
+  const chosen = [c.get("form").channel ?? []].flat().map(Number), p = s(c, "project") ? byId(Number(s(c, "project"))) : null, ai = s(c, "how") === "ai", text = s(c, "body"), when = due(s(c, "due"));
+  if (!chosen.length) throw new Error("Choose at least one account.");
+  if (!ai && !text) throw new Error("Write something first.");
+  if (p && !isLive(p)) throw new Error("Approve that project before posting about it.");
+  const made: [number, string][] = [];
+  for (const ch of all("SELECT * FROM channels WHERE enabled=1").filter(q => chosen.includes(q.id))) { const pl = platform(ch.platform); made.push([ch.id, ai ? await writePost(p ?? null, pl.name, pl.limit, text) : text]); }
+  // AI text always lands as a draft, so a person reads it before it's scheduled.
+  for (const [ch, body] of made) run("INSERT INTO posts(project_id,channel_id,body,link,status,due_at,source,created_at) VALUES(?,?,?,?,?,?,?,?)", p?.id ?? null, ch, body, p ? `${BASE_URL}/projects/${p.slug}` : BASE_URL, when && !ai ? "scheduled" : "draft", when, ai ? "ai" : "manual", now());
+  return ai ? "Drafts are ready to review." : when ? "Scheduled." : "Saved as a draft.";
+}));
+app.post("/admin/posts/:id", act("/admin/posts", async c => {
+  const p = one("SELECT p.*, c.platform FROM posts p JOIN channels c ON c.id=p.channel_id WHERE p.id=?", id(c)), what = s(c, "do");
+  if (!p || !["draft", "failed", "check", "scheduled"].includes(p.status)) throw new Error("That post has already been sent.");
+  if (what === "delete") { run("DELETE FROM posts WHERE id=?", p.id); return "Deleted."; }
+  const body = s(c, "body"), pl = platform(p.platform), room = pl.linkSeparate || !p.link ? pl.limit : pl.limit - p.link.length - 2;
+  if (!body) throw new Error("The post is empty."); if (body.length > room) throw new Error(`${pl.name} allows ${room} characters here. This is ${body.length}.`);
+  const when = due(s(c, `due${p.id}`));
+  if (what === "now") { run("UPDATE posts SET body=?, status='approved', tries=0, error=NULL WHERE id=?", body, p.id); await bot.publishPost(p.id); const r = one("SELECT status,error FROM posts WHERE id=?", p.id)!; if (r.status !== "posted") throw new Error(r.error ?? "It wasn’t sent."); return "Posted."; }
+  run("UPDATE posts SET body=?, due_at=?, status=?, tries=0, error=NULL WHERE id=?", body, when, when ? "scheduled" : "draft", p.id);
+  return when ? "Scheduled." : "Saved as a draft.";
+}));
+
+app.get("/admin/inbox", c => html(c, <V.Inbox x={x(c)} />));
+app.post("/admin/inbox/check", act("/admin/inbox", async () => { for (const ch of all("SELECT * FROM channels WHERE enabled=1")) await bot.pollChannel(ch); const bad = one("SELECT platform,status FROM channels WHERE status<>'' AND enabled=1"); if (bad) throw new Error(bad.status); return "Checked every account."; }));
+app.post("/admin/inbox/:id", act("/admin/inbox", async c => {
+  const what = s(c, "do");
+  if (what === "ignore") { run("UPDATE inbox SET status='ignored' WHERE id=? AND status IN ('waiting','new')", id(c)); return "Ignored."; }
+  if (what === "suggest") { await bot.triage(id(c), true); return "Here’s a suggestion."; }
+  await bot.sendReply(id(c), s(c, "reply")); return "Reply sent.";
+}));
+app.post("/admin/rules", act("/admin/inbox", c => { const a = s(c, "action"), t = s(c, "text"); if (!["reply", "guide", "hold", "ignore"].includes(a) || !s(c, "words")) throw new Error("Fill in the words to look for."); if ((a === "reply" || a === "guide") && !t) throw new Error("Write the text for this rule."); run("INSERT INTO rules(channel_id,words,action,text,created_at) VALUES(?,?,?,?,?)", Number(s(c, "channel")) || null, s(c, "words"), a, t, now()); return "Rule added."; }));
+app.post("/admin/rules/:id/delete", act("/admin/inbox", c => { run("DELETE FROM rules WHERE id=?", id(c)); return "Rule deleted."; }));
+
+app.get("/admin/channels", c => html(c, <V.Channels x={x(c)} />));
+app.post("/admin/channels/connect/:platform", act("/admin/channels", async c => { const p = platform(c.req.param("platform")!); const label = await bot.connectChannel(p.id, Object.fromEntries(p.fields.map(f => [f.key, s(c, f.key)]))); log(who(c), `Connected ${p.name} (${label})`); return `${p.name} is connected as ${label}.`; }));
+app.post("/admin/channels/:id", act("/admin/channels", c => {
+  const ch = one("SELECT * FROM channels WHERE id=?", id(c)); if (!ch) throw new Error("That account was already removed.");
+  if (s(c, "do") === "delete") { run("DELETE FROM channels WHERE id=?", ch.id); log(who(c), `Removed ${ch.platform} (${ch.label})`); return "Account removed."; }
+  const mode = s(c, "reply_mode");
+  run("UPDATE channels SET reply_mode=?, daily_replies=?, auto_release=?, enabled=?, x_ai_ok=? WHERE id=?", ["off", "draft", "auto"].includes(mode) ? mode : ch.reply_mode, Math.max(0, Math.min(500, Number(s(c, "daily_replies") || ch.daily_replies))), +(s(c, "auto_release") === "1"), +(s(c, "enabled") === "1"), +(s(c, "x_ai_ok") === "1"), ch.id);
+  return "Saved.";
+}));
+
+app.get("/admin/seo", c => html(c, <V.Search x={x(c)} />));
+app.post("/admin/seo", act("/admin/seo", c => { for (const k of ["google_verify", "bing_verify"]) setSetting(k, (/content="([^"]+)"/.exec(s(c, k))?.[1] ?? s(c, k)).slice(0, 200)); return "Saved."; }));
+app.post("/admin/seo/ping", act("/admin/seo", async () => {
+  if (!SECURE) throw new Error("This works once the site is live on https.");
+  if (!setting("indexnow")) setSetting("indexnow", crypto.randomUUID().replaceAll("-", ""));
+  const res = await fetch("https://api.indexnow.org/indexnow", { method: "POST", signal: AbortSignal.timeout(15_000), headers: { "content-type": "application/json" }, body: JSON.stringify({ host: new URL(BASE_URL).host, key: setting("indexnow"), urlList: [`${BASE_URL}/`, `${BASE_URL}/projects`, ...live().map(p => `${BASE_URL}/projects/${p.slug}`)] }) });
+  if (!res.ok) throw new Error(`IndexNow answered ${res.status}.`);
+  return "Sent to Bing and the other IndexNow search engines. Google reads the sitemap instead.";
+}));
+app.get("/admin/activity", c => html(c, <V.Activity x={x(c)} />));
+
+app.get("/admin/settings", async c => { if (!getSecret("github_hook")) setSecret("github_hook", token(24)); const models = gpt.aiReady() ? await gpt.listModels().catch(() => []) : []; return html(c, <V.Settings x={x(c)} models={models} />); });
+app.get("/admin/chatgpt/link", c => (gpt.isLoopback ? begin(c, "link", c.get("s").admin.id) : back(c, "/admin/settings", { err: "Use the steps below to connect a server." })));
+app.post("/admin/chatgpt/import", act("/admin/settings", () => { if (!gpt.importFile()) throw new Error("There’s no chatgpt.json in the data folder yet."); return "ChatGPT is connected."; }));
+app.post("/admin/chatgpt/disconnect", act("/admin/settings", async c => { await gpt.disconnect(); log(who(c), "Disconnected ChatGPT"); return "ChatGPT is disconnected."; }));
+const keep = (c: Context<Env>, k: string) => { const v = s(c, k); if (v) setSecret(k, v === "-" ? "" : v); };
+app.post("/admin/settings/ai", act("/admin/settings", c => { keep(c, "openai_key"); setSetting("model", s(c, "model")); setSetting("voice", s(c, "voice").slice(0, 1500)); if (["0.7", "0.8", "0.9", "0.95"].includes(s(c, "min_confidence"))) setSetting("min_confidence", s(c, "min_confidence")); return "Saved."; }));
+app.post("/admin/settings/github", act("/admin/settings", c => { keep(c, "github_token"); if (["15", "30", "60", "360"].includes(s(c, "sync_minutes"))) setSetting("sync_minutes", s(c, "sync_minutes")); return "Saved. Use Sync GitHub now on the Projects page to load your repos."; }));
+app.post("/admin/settings/password", async c => { try { await auth.changePassword(c.get("s").admin.id, s(c, "current"), s(c, "next")); return back(c, "/admin/login", { err: "Password changed. Sign in with the new one." }); } catch (e) { return back(c, "/admin/settings", { err: errorText(e) }); } });
+
+app.notFound(lost);
+app.onError((e, c) => { console.error(e); return c.text("Something broke on our side. Try again.", 500); });

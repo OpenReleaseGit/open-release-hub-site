@@ -1,0 +1,10 @@
+/// Cube physics for the OpenRelease site. Compiled to WebAssembly with no host access.
+Package {
+    name: "openrelease-cubes"
+    src: "."
+    entry: "openrelease.cubes.step"
+    deps: []
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["b_cubes_*"] }
+}

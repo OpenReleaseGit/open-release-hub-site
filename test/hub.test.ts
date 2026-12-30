@@ -1,0 +1,152 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
+
+/* One fake internet: GitHub, OpenAI and a Mastodon server, all on this machine. */
+const { publicKey, privateKey } = await generateKeyPair("RS256");
+const jwk = { ...(await exportJWK(publicKey)), kid: "k1", alg: "RS256", use: "sig" };
+let repos: any[] = [], answer: any = {}, nonce = "", scope = "openid chatgpt.tokens.use.direct", posts: any[] = [], mentions: any[] = [], failNext: "" | "500" = "", refreshes = 0, lastAsk: any, tokenForm: any, badRefresh = false;
+const fake: any = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req): Promise<Response> {
+  const u = new URL(req.url), p = u.pathname;
+  if (p === "/users/OpenReleaseGit/repos") return Response.json(repos);
+  if (p.endsWith("/readme")) return new Response("# Hi\n[get](https://github.com/OpenReleaseGit/Alpha/releases/download/v1/Alpha.exe)\n<script>alert(1)</script><img src=x onerror=alert(1)>");
+  if (p.endsWith("/releases")) return Response.json([{ tag_name: "v1", name: "v1", body: "first", published_at: new Date().toISOString(), html_url: "https://github.com/x", assets: [] }, ...(repos[0]?.extra ? [{ tag_name: "v2", name: "v2", body: "second", published_at: new Date().toISOString(), html_url: "https://github.com/y", assets: [] }] : [])]);
+  if (p === "/.well-known/jwks.json") return Response.json({ keys: [jwk] });
+  if (p === "/api/accounts/oauth/token") {
+    tokenForm = Object.fromEntries(await req.formData());
+    if (tokenForm.grant_type === "refresh_token") { refreshes++; if (badRefresh) return Response.json({ error: "invalid_grant" }, { status: 400 }); return Response.json({ access_token: "at2", refresh_token: "rt2", expires_in: 3600 }); }
+    const id_token: string = await new SignJWT({ nonce, email: "a@b.co" }).setProtectedHeader({ alg: "RS256", kid: "k1" }).setIssuer(`http://127.0.0.1:${fake.port}`).setAudience("oaiapp_1").setSubject("user-1").setExpirationTime("1h").sign(privateKey);
+    return Response.json({ access_token: "at1", refresh_token: "rt1", id_token, scope, expires_in: 3600 });
+  }
+  if (p === "/v1/models") return Response.json({ models: [{ slug: "hidden", visibility: "hide" }, { slug: "gpt-x", visibility: "list", display_name: "X" }] });
+  if (p === "/v1/responses") { lastAsk = { body: await req.json(), auth: req.headers.get("authorization") }; return new Response(`event: a\ndata: ${JSON.stringify({ type: "response.output_text.delta", delta: JSON.stringify(answer) })}\n\nevent: b\ndata: {"type":"response.completed"}\n\n`); }
+  if (p === "/api/v1/accounts/verify_credentials") return Response.json({ acct: "openrelease" });
+  if (p === "/api/v1/notifications") return Response.json(mentions);
+  if (p === "/api/v1/statuses") { if (failNext === "500") { failNext = ""; return new Response("oops", { status: 502 }); } const b = await req.json(); posts.push(b); return Response.json({ id: String(posts.length), url: "https://m.example/1" }); }
+  return new Response("no", { status: 404 });
+} });
+const base = `http://127.0.0.1:${fake.port}`;
+Object.assign(process.env, { DATA_DIR: mkdtempSync(join(tmpdir(), "hub-")), GITHUB_API: base, OPENAI_ISSUER: base, OPENAI_API: `${base}/v1`, SETUP_TOKEN: "code", BASE_URL: "http://127.0.0.1:4310", APP_KEY: "k".repeat(40), DEMO: "", OPENAI_CLIENT_ID: "", PORT: "4310" });
+const { app } = await import("../src/app.tsx");
+const { all, one, run, setSetting, getSecret, setSecret } = await import("../src/db.ts");
+const { syncGitHub } = await import("../src/github.ts");
+const bot = await import("../src/automation.ts");
+const gpt = await import("../src/chatgpt.ts");
+const { oauth1, facets } = Object.assign({}, await import("../src/social/platforms.ts"));
+afterAll(() => { fake.stop(true); });
+
+const repo = (id: number, name: string, o = {}) => ({ id, name, full_name: `OpenReleaseGit/${name}`, private: false, visibility: "public", fork: false, default_branch: "main", pushed_at: "2026-01-01T00:00:00Z", owner: { login: "OpenReleaseGit" }, ...o });
+let cookie = "", csrf = "";
+const get = (p: string, h = {}) => app.request(p, { headers: { cookie, ...h } });
+const post = (p: string, f: Record<string, string>, h: Record<string, string> = {}) => app.request(p, { method: "POST", headers: { cookie, "content-type": "application/x-www-form-urlencoded", ...h }, body: new URLSearchParams({ _csrf: csrf, ...f }) });
+
+beforeAll(async () => {
+  expect((await post("/admin/setup", { setup: "wrong", email: "a@b.co", password: "long enough password" })).status).toBe(400);
+  const r = await post("/admin/setup", { setup: "code", email: "a@b.co", password: "long enough password" });
+  expect(r.status).toBe(303); cookie = r.headers.get("set-cookie")!.split(";")[0]!;
+  csrf = one("SELECT csrf FROM sessions")!.csrf;
+  repos = [repo(1, "Alpha"), repo(2, "Secret", { private: true, visibility: "private" }), repo(3, "Forked", { fork: true })];
+  await syncGitHub();
+});
+
+test("nothing reaches the site without approval", async () => {
+  expect(all("SELECT * FROM projects").length).toBe(3);
+  for (const p of ["/projects/alpha", "/projects/secret", "/get/alpha/0", "/og/alpha.jpg"]) expect((await get(p)).status).toBe(404);
+  for (const p of ["/", "/projects", "/sitemap.xml", "/feed.xml", "/llms.txt"]) expect(await (await get(p)).text()).not.toMatch(/alpha|secret/i);
+});
+test("private repos and forks can't be approved", async () => {
+  for (const n of ["Secret", "Forked"]) { const id = one("SELECT id FROM projects WHERE name=?", n)!.id; const r = await post(`/admin/projects/${id}/approve`, {}); expect(r.headers.get("location")).toContain("err="); expect(one("SELECT approved FROM projects WHERE id=?", id)!.approved).toBe(0); }
+});
+test("approved projects go live, with the README made safe", async () => {
+  const r = await post("/admin/projects/1/approve", {}); expect(r.headers.get("location")).toContain("ok=");
+  const page = await (await get("/projects/alpha")).text();
+  expect(page).not.toContain("alert(1)"); expect(page).toContain("application/ld+json");
+  expect((await get("/get/alpha/0")).headers.get("location")).toContain("Alpha.exe");
+  expect(one("SELECT count FROM downloads")!.count).toBe(1);
+  expect((await get("/og/alpha.jpg")).headers.get("content-type")).toBe("image/jpeg");
+});
+test("going private takes a project down, and public again needs a new approval", async () => {
+  repos[0] = repo(1, "Alpha", { private: true, visibility: "private" }); await syncGitHub(); expect((await get("/projects/alpha")).status).toBe(404);
+  repos[0] = repo(1, "Alpha"); await syncGitHub(); expect((await get("/projects/alpha")).status).toBe(404);
+  await post("/admin/projects/1/approve", {}); expect((await get("/projects/alpha")).status).toBe(200);
+  const saved = repos; repos = [repo(2, "Secret", { private: true })]; await syncGitHub(); expect((await get("/projects/alpha")).status).toBe(404);
+  repos = saved; await syncGitHub(); await post("/admin/projects/1/approve", {});
+});
+test("admin needs a session, the form token and this origin", async () => {
+  expect((await app.request("/admin")).status).toBe(302);
+  expect((await app.request("/admin/projects/1/unpublish", { method: "POST" })).status).toBe(302);
+  expect((await post("/admin/projects/1/unpublish", { _csrf: "nope" })).status).toBe(403);
+  expect((await post("/admin/projects/1/unpublish", {}, { origin: "https://evil.example" })).status).toBe(403);
+  expect((await get("/projects/alpha")).status).toBe(200);
+});
+test("ChatGPT sign-in connects, checks the token and signs in later", async () => {
+  const r = await get("/admin/chatgpt/link"), u = new URL(r.headers.get("location")!), q = u.searchParams;
+  expect(q.get("client_id")).toBe("dynamic_agent_client"); expect(q.get("redirect_uri")).toBe("http://127.0.0.1:4310/auth/callback"); expect(q.get("scope")).toContain("chatgpt.tokens.use.direct"); expect(q.get("code_challenge_method")).toBe("S256");
+  nonce = q.get("nonce")!;
+  const oc = r.headers.get("set-cookie")!.split(";")[0]!, state = q.get("state")!;
+  expect((await app.request(`/auth/callback?code=c&state=${state}&client_id=oaiapp_1`)).headers.get("location")).toContain("err="); // another browser
+  const ok = await get(`/auth/callback?code=c&state=${state}&client_id=oaiapp_1`, { cookie: `${cookie}; ${oc}` });
+  expect(ok.headers.get("location")).toContain("ok="); expect(tokenForm.client_id).toBe("oaiapp_1"); expect(tokenForm.code_verifier).toBeTruthy();
+  expect(one("SELECT value FROM secrets WHERE key='chatgpt'")!.value).not.toContain("rt1"); // encrypted at rest
+  const l = await app.request("/admin/chatgpt/login"), lq = new URL(l.headers.get("location")!).searchParams; nonce = lq.get("nonce")!;
+  expect(lq.get("client_id")).toBe("oaiapp_1");
+  const back = await app.request(`/auth/callback?code=c&state=${lq.get("state")}`, { headers: { cookie: l.headers.get("set-cookie")!.split(";")[0]! } });
+  expect(back.headers.get("location")).toBe("/admin"); expect(back.headers.get("set-cookie")).toContain("hub=");
+});
+test("tokens refresh once, even when many requests need them", async () => {
+  const c = gpt.connection()!; setSecret("chatgpt", JSON.stringify({ ...c, expires_at: 0 })); refreshes = 0; answer = { a: 1 };
+  await Promise.all([1, 2, 3].map(() => gpt.askJson("x", "y"))); expect(refreshes).toBe(1);
+  expect(lastAsk.auth).toBe("Bearer at2"); expect(lastAsk.body).toMatchObject({ store: false, stream: true, model: "gpt-x" }); expect(gpt.connection()!.refresh_token).toBe("rt2");
+});
+test("AI page drafts wait for a person", async () => {
+  answer = { tagline: "Does a thing", summary: "It does a thing well.", features: [{ title: "One", text: "Yes" }] };
+  await post("/admin/projects/1/draft", {}); expect(await (await get("/projects/alpha")).text()).not.toContain("Does a thing");
+  await post("/admin/projects/1/draft/apply", {}); expect(await (await get("/projects/alpha")).text()).toContain("Does a thing");
+});
+const mention = (id: string, text: string, who = id) => ({ id, created_at: new Date(Date.now() + 1000).toISOString(), account: { id: who, acct: who }, status: { id: `s${id}`, content: `<p>${text}</p>`, url: "https://m.example/x", visibility: "public" } });
+test("automatic replies go out only when safe and sure", async () => {
+  await post("/admin/channels/connect/mastodon", { server: base, token: "t" });
+  const ch = () => one("SELECT * FROM channels")!; expect(ch().label).toBe("@openrelease"); expect(ch().creds).not.toContain('"t"');
+  const go = async (m: any, a: any) => { answer = a; mentions = [m]; await bot.pollChannel(ch()); const i = one("SELECT * FROM inbox WHERE remote_id=?", m.status.id)!; await bot.triage(i.id); return one("SELECT * FROM inbox WHERE id=?", i.id)!; };
+  const good = { intent: "question", risk: "none", confidence: .95, reply: "Yes, on Windows." };
+  expect((await go(mention("1", "Does it run on Windows?"), good)).status).toBe("waiting"); // drafts by default
+  run("UPDATE channels SET reply_mode='auto'");
+  expect((await go(mention("2", "Does Alpha run on Windows?"), good)).status).toBe("replied"); expect(posts.at(-1)).toMatchObject({ status: "@2 Yes, on Windows.", in_reply_to_id: "s2" });
+  const sent = posts.length;
+  for (const [id, text, a, why] of [["3", "hi", { ...good, confidence: .4 }, "sure"], ["4", "hi", { ...good, risk: "complaint" }, "complaint"], ["5", "I will sue you", good, "sensitive"], ["6", "hi", { ...good, reply: "See evil.com/x" }, "link"], ["7", "hi", { ...good, reply: "See https://github.com/OpenReleaseGitEvil/x" }, "link"]] as const) {
+    const r = await go(mention(id, text), a); expect(r.status).toBe("waiting"); expect(r.reason.toLowerCase()).toContain(why);
+  }
+  expect(posts.length).toBe(sent);
+  expect(bot.linksAllowed("https://github.com/OpenReleaseGit/Alpha and http://127.0.0.1:4310/projects/alpha")).toBe(true);
+  expect(bot.holdReason({ ...ch(), platform: "x" }, { body: "hi", author_id: "z" }, good)).toContain("X requires");
+  run("UPDATE channels SET daily_replies=1"); expect((await go(mention("8", "hello"), good)).reason).toContain("limit"); run("UPDATE channels SET daily_replies=30");
+  setSetting("autopilot", "0"); expect((await go(mention("9", "hello"), good)).reason).toContain("paused"); setSetting("autopilot", "1");
+  await post("/admin/rules", { words: "price", action: "reply", text: "Hi {name}, it's free." }); expect((await go(mention("10", "What's the price?"), {})).reply).toBe("Hi 10, it's free.");
+  expect(JSON.stringify(lastAsk.body)).not.toMatch(/Secret/);
+});
+test("a post is never sent twice", async () => {
+  await post("/admin/posts", { body: "Hello", channel: String(one("SELECT id FROM channels")!.id), project: "1", due: new Date(Date.now() - 1000).toISOString(), how: "manual" });
+  const id = one("SELECT id FROM posts")!.id, n = posts.length;
+  await Promise.all([bot.publishPost(id), bot.publishPost(id), bot.publishPost(id)]); expect(posts.length).toBe(n + 1); expect(posts.at(-1).status).toContain("/projects/alpha");
+  run("UPDATE posts SET status='scheduled' WHERE id=?", id); failNext = "500"; await bot.publishPost(id);
+  expect(one("SELECT status FROM posts WHERE id=?", id)!.status).toBe("check"); await bot.publishPost(id); expect(posts.length).toBe(n + 1);
+});
+test("new versions become drafts, old ones don't", async () => {
+  await bot.announceReleases(); expect(all("SELECT 1 FROM posts WHERE source='release'").length).toBe(0);
+  repos[0] = { ...repo(1, "Alpha"), pushed_at: "2026-02-02T00:00:00Z", extra: true }; await syncGitHub(); await bot.announceReleases(); await bot.announceReleases();
+  const r = all("SELECT status FROM posts WHERE source='release'"); expect(r.length).toBe(1); expect(r[0]!.status).toBe("draft");
+});
+test("an expired ChatGPT connection is cleared and explained", async () => {
+  setSecret("chatgpt", JSON.stringify({ ...gpt.connection()!, expires_at: 0 })); badRefresh = true;
+  await expect(gpt.ask("x", "y")).rejects.toThrow("expired"); expect(getSecret("chatgpt")).toBe("");
+});
+test("signatures match known values", () => {
+  // Reference value from Python oauthlib with the same inputs.
+  const h = oauth1({ consumer_key: "xvz1evFS4wEEPTGEFPHBog", consumer_secret: "kAcSOqF21Fu85e7zjz7ZN2U4ZRhfV3WpwPAoE3Z7kBw", access_token: "370773112-GmHxMAgYyLbNEtIKZeRNFsMKPR9EyMZeS9weJAEb", access_secret: "LswwdoUaIvS8ltyTt5jkRh4J50vUPVVHtR2YPi5kE" }, "POST", "https://api.twitter.com/1.1/statuses/update.json?include_entities=true&status=Hello%20Ladies%20%2B%20Gentlemen%2C%20a%20signed%20OAuth%20request%21", "kYjzVBB8Y0ZFabxSWbVovY3uYSQ2pTgZeNu2VS4cg", 1318622958);
+  expect(h).toContain('oauth_signature="tGUynwg0%2FSxRG7G7xoI%2FrIx8V5E%3D"');
+  expect(facets("é https://a.co/x.")[0].index).toEqual({ byteStart: 3, byteEnd: 17 });
+});
+test("webhook needs a valid signature", async () => { expect((await app.request("/hooks/github", { method: "POST", body: "{}", headers: { "x-hub-signature-256": "sha256=0" } })).status).toBe(401); });
+test("every admin page renders", async () => { for (const p of ["", "/projects", "/projects/1", "/projects/1/preview", "/projects/2/preview", "/posts", "/inbox", "/channels", "/seo", "/activity", "/settings"]) expect((await get(`/admin${p}`)).status).toBe(200); });

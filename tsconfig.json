@@ -1,0 +1,10 @@
+{
+  "compilerOptions": {
+    "target": "ESNext", "module": "ESNext", "moduleResolution": "bundler",
+    "lib": ["ESNext", "DOM", "DOM.Iterable"], "types": ["bun"],
+    "jsx": "react-jsx", "jsxImportSource": "hono/jsx",
+    "strict": true, "skipLibCheck": true, "noEmit": true,
+    "allowImportingTsExtensions": true, "noUncheckedIndexedAccess": false
+  },
+  "include": ["src", "client", "scripts", "test", "kernel", "seed"]
+}
