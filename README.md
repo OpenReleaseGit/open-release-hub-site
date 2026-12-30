@@ -9,7 +9,9 @@ bun install
 bun run demo
 ```
 
-Open http://127.0.0.1:4310. The preview fills itself with sample projects and news from `demo/` and sends nothing. The real site never reads that folder: its projects come only from GitHub and your approval, and its news from the feeds you choose.
+Open http://127.0.0.1:4310 for the site and http://127.0.0.1:4310/admin for the admin. The first time, use the setup code printed in the terminal to make your account.
+
+The preview fills itself with sample projects and news from `demo/` and sends nothing. The real site never reads that folder: its projects come only from GitHub and your approval, and its news from the feeds you choose.
 
 ## Put it online
 
@@ -18,18 +20,23 @@ It needs a server that stays on, because it syncs, posts and answers by itself. 
 ```bash
 cp .env.example .env      # set BASE_URL and APP_KEY
 docker compose up -d --build
-docker compose logs hub   # shows your setup code
+docker compose logs hub   # shows your admin address and setup code
 ```
 
-Point an HTTPS reverse proxy at port 4310, open `/admin/setup`, then:
+Point an HTTPS reverse proxy at port 4310, open the admin address from the log, then:
 
 1. **Settings, GitHub.** Add a fine-grained token with read access to Contents and Metadata. Private repos only load with a token.
-2. **Projects.** Sync, then approve what visitors may see. A new install shows nothing until you do.
+2. **Projects.** Sync, upload images for each project, then approve what visitors may see. A new install shows nothing until you do.
 3. **Settings, ChatGPT.** Follow the steps there.
-4. **Channels.** Connect accounts. Each starts by suggesting replies and waiting for you.
-5. **Search.** Add your Google and Bing codes, then submit `/sitemap.xml`.
+4. **Settings, Social links.** Every one you fill in appears in the footer.
+5. **Channels.** Connect accounts. Each starts by suggesting replies and waiting for you.
+6. **Search.** Add your Google and Bing codes, then submit `/sitemap.xml`.
 
 Back up the `hub-data` volume and `APP_KEY` together. One is no use without the other.
+
+## Where the admin is
+
+Nothing on the site links to it, and `/admin` answers "not found". The address is made up on first run (something like `/door-3f9a1c…`), kept in the data folder and printed in the log each time the server starts. Set `ADMIN_PATH` to choose your own. The address only hides the door. What locks it is your password, the limit on wrong tries, and a private token on every form.
 
 ## How publishing works
 
@@ -67,8 +74,8 @@ Only the OpenAI feed was checked when this was built. The others are listed with
 
 | Page | File | What it does |
 | --- | --- | --- |
-| Home | `client/home.ts` | One film scrubbed by scroll, or played by holding the glass and letting go. It names no projects |
-| Projects | `client/monuments.ts` | Each project's drawing cast in glass and standing on water |
+| Home | `client/home.ts` | A universe in the shape of the logo (`universe.ts`): gas marched through a volume, 150,000 orbiting stars and a planet below. Hold it and let go, or scroll, and the film plays. It names no projects |
+| Projects | `client/monuments.ts` | Each project's uploaded images as a lit screen over water (`screens.ts`). Until there are some, its symbol in glass |
 | News | `client/news.ts` | A light sculpture grown from each story's address, so it's always the same one |
 | Lab | `client/lab.ts` | Type a word and four worlds spell it. Share one with `/lab?say=hello` |
 | About | `client/about.ts` | The icon comes apart as you read |
@@ -92,4 +99,4 @@ bun test
 bun run typecheck
 ```
 
-Every project starts as a small drawing in `src/glyphs.ts`. White parts become clear glass and lime parts become lime glass. Add one there and it works as an icon, a share image and a sculpture.
+Projects without images start as a small drawing in `src/glyphs.ts`. White parts become clear glass and lime parts become lime glass. Add one there and it works as an icon, a share image and a sculpture.

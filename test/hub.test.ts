@@ -29,7 +29,7 @@ const fake: any = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req): 
   return new Response("no", { status: 404 });
 } });
 const base = `http://127.0.0.1:${fake.port}`;
-Object.assign(process.env, { DATA_DIR: mkdtempSync(join(tmpdir(), "hub-")), GITHUB_API: base, OPENAI_ISSUER: base, OPENAI_API: `${base}/v1`, SETUP_TOKEN: "code", BASE_URL: "http://127.0.0.1:4310", APP_KEY: "k".repeat(40), DEMO: "", OPENAI_CLIENT_ID: "", PORT: "4310" });
+Object.assign(process.env, { DATA_DIR: mkdtempSync(join(tmpdir(), "hub-")), GITHUB_API: base, OPENAI_ISSUER: base, OPENAI_API: `${base}/v1`, SETUP_TOKEN: "code", ADMIN_PATH: "/admin", BASE_URL: "http://127.0.0.1:4310", APP_KEY: "k".repeat(40), DEMO: "", OPENAI_CLIENT_ID: "", PORT: "4310" });
 const { app } = await import("../src/app.tsx");
 const { all, one, run, setSetting, getSecret, setSecret } = await import("../src/db.ts");
 const { syncGitHub } = await import("../src/github.ts");
@@ -163,6 +163,26 @@ test("news is drafted from sources, stays private until published, and says how 
   await post(`/admin/news/${a.id}`, { do: "publish", title: a.title, dek: a.dek, body: a.body, why: a.why, topic: a.topic }); const page = await (await get(`/news/${a.slug}`)).text();
   expect(page).toContain("approved by a person"); expect(page).toContain("https://a.example/x"); expect(page).not.toContain("<i>out</i>"); expect((await get(`/og/news-${a.slug}.jpg`)).headers.get("content-type")).toBe("image/jpeg");
   await post(`/admin/news/${a.id}`, { do: "hide" }); expect((await get(`/news/${a.slug}`)).status).toBe(404); setSecret("openai_key", "");
+});
+test("artwork stays private until its project is live, and only real images get in", async () => {
+  const png = new Uint8Array(await Bun.file(new URL("../public/icon-512.png", import.meta.url)).arrayBuffer()), to = one("SELECT id FROM projects WHERE name='Secret'")!.id;
+  const send = (id: number, body: BlobPart, name: string, h = {}) => { const f = new FormData(); f.set("_csrf", csrf); f.set("art", new File([body], name)); return app.request(`/admin/projects/${id}/art`, { method: "POST", headers: { cookie, ...h }, body: f }); };
+  expect((await send(to, "<svg onload=alert(1)>".padEnd(200), "a.png")).headers.get("location")).toContain("err="); expect((await send(to, png, "../../x.svg")).headers.get("location")).toContain("ok=");
+  expect((await app.request(`/admin/projects/${to}/art`, { method: "POST", body: new FormData() })).status).toBe(302);
+  const { f, w } = JSON.parse(one("SELECT art FROM projects WHERE id=?", to)!.art)[0]; expect(f).toMatch(/^[a-f0-9]{24}\.png$/); expect(w).toBe(512);
+  expect((await app.request(`/art/${f}`)).status).toBe(404); expect((await get(`/art/${f}`)).headers.get("cache-control")).toContain("no-store");
+  await post("/admin/projects/1/approve", {}); await send(1, png, "same.png"); expect((await app.request(`/art/${f}`)).headers.get("content-type")).toBe("image/png"); expect(await (await get("/projects")).text()).toContain(`/art/${f}`);
+  await post(`/admin/projects/1/art/${f}`, { do: "remove" }); expect((await app.request(`/art/${f}`)).status).toBe(404); expect((await get(`/art/${f}`)).status).toBe(200); // the other project still has it
+  await post(`/admin/projects/${to}/art/${f}`, { do: "remove" }); expect((await get(`/art/${f}`)).status).toBe(404); expect((await get("/art/..%2F.app-key")).status).toBe(404);
+});
+test("social links reach the footer and must be real addresses", async () => {
+  expect((await post("/admin/settings/social", { x: "javascript:alert(1)" })).headers.get("location")).toContain("err="); await post("/admin/settings/social", { github: "https://github.com/OpenReleaseGit", x: "x.com/someone" });
+  const p = await (await get("/projects")).text(); expect(p).toContain('href="https://x.com/someone"'); expect(p).not.toContain("Instagram");
+});
+test("the admin address is made up on first run and nothing public gives it away", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "hub-")), code = `const { app } = await import("./src/app.tsx"); const { ADMIN } = await import("./src/config.ts"); const t = async p => { const r = await app.request(p); return [r.status, (await r.text()).includes(ADMIN)]; }; console.log(JSON.stringify([ADMIN, await t("/admin"), await t("/admin/login"), await t(ADMIN + "/setup"), await t("/"), await t("/robots.txt"), await t("/projects"), await t("/sitemap.xml")]));`;
+  const run = () => JSON.parse(Bun.spawnSync(["bun", "-e", code], { cwd: join(import.meta.dir, ".."), env: { ...process.env, DATA_DIR: dir, ADMIN_PATH: "", DEMO: "" } }).stdout.toString()), [a, ...r] = run();
+  expect(a).toMatch(/^\/door-[a-f0-9]{12}$/); expect(r[0][0]).toBe(404); expect(r[1][0]).toBe(404); expect(r[2][0]).toBe(200); for (const q of r.slice(3)) expect(q).toEqual([200, false]); expect(run()[0]).toBe(a);
 });
 test("webhook needs a valid signature", async () => { expect((await app.request("/hooks/github", { method: "POST", body: "{}", headers: { "x-hub-signature-256": "sha256=0" } })).status).toBe(401); });
 test("every admin page renders", async () => { for (const p of ["", "/projects", "/projects/1", "/projects/1/preview", "/projects/2/preview", "/posts", "/inbox", "/channels", "/seo", "/activity", "/settings", "/news"]) expect((await get(`/admin${p}`)).status).toBe(200); });

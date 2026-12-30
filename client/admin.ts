@@ -18,4 +18,12 @@ document.querySelectorAll<HTMLElement>("[data-count]").forEach(t => {
 });
 const find = document.querySelector<HTMLInputElement>("[data-find]");
 find?.addEventListener("input", () => { const q = find.value.toLowerCase(); document.querySelectorAll<HTMLElement>("[data-row]").forEach(r => (r.hidden = !r.dataset.row!.includes(q))); });
+// Artwork is shrunk to a sensible size here before it's sent. That also drops camera details such as where a photo was taken.
+document.querySelectorAll<HTMLFormElement>("form.drop").forEach(f => {
+  const box = f.querySelector<HTMLInputElement>("input[type=file]")!, go = f.querySelector("button")!;
+  async function shrink(x: File) { try { const b = await createImageBitmap(x), k = Math.min(1, 2200 / Math.max(b.width, b.height)), c = document.createElement("canvas"); c.width = Math.round(b.width * k); c.height = Math.round(b.height * k); const g = c.getContext("2d")!; g.fillStyle = "#050708"; g.fillRect(0, 0, c.width, c.height); g.drawImage(b, 0, 0, c.width, c.height); const out = await new Promise<Blob | null>(r => c.toBlob(r, "image/jpeg", .9)); return out?.type === "image/jpeg" ? new File([out], x.name.replace(/\.\w+$/, ".jpg"), { type: out.type }) : x; } catch { return x; } }
+  async function take(list: Iterable<File>) { go.disabled = true; const t = new DataTransfer(); for (const x of list) t.items.add(await shrink(x)); box.files = t.files; go.disabled = false; }
+  box.addEventListener("change", () => take([...box.files!])); f.addEventListener("dragover", e => { e.preventDefault(); f.classList.add("over"); }); f.addEventListener("dragleave", () => f.classList.remove("over"));
+  f.addEventListener("drop", e => { e.preventDefault(); f.classList.remove("over"); take([...e.dataTransfer!.files].filter(x => x.type.startsWith("image/"))); });
+});
 export {};

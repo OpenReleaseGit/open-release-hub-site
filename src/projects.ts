@@ -16,7 +16,10 @@ export interface Content {
 }
 export interface Asset { name: string; url: string; size: number; downloads: number }
 export interface Release { id: number; tag: string; title: string; notes: string; prerelease: number; published_at: string; url: string; assets: Asset[] }
+/** One uploaded image: its file name, size in pixels, and what it shows. */
+export interface Art { f: string; w: number; h: number; alt: string }
 export interface Project {
+  art: Art[];
   id: number; repo: string; slug: string; visibility: string; fork: number; archived: number; missing: number; approved: number; approved_at: string | null; held: number; rank: number;
   name: string; description: string; language: string | null; topics: string[]; stars: number; homepage: string | null; license: string | null; branch: string;
   pushed_at: string | null; created_at: string | null; readme: string; content: Content; draft: Content | null; draft_at: string | null; glyph: string; audience: string; download_url: string | null; updated_at: string;
@@ -25,7 +28,7 @@ export interface Project {
 const parse = <T,>(s: string | null, d: T): T => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
 export function hydrate(r: Row): Project {
   const content = parse<Content>(r.content, {});
-  return { ...(r as any), topics: parse(r.topics, []), content, draft: r.draft ? parse<Content | null>(r.draft, null) : null,
+  return { ...(r as any), topics: parse(r.topics, []), art: parse<Art[]>(r.art, []), content, draft: r.draft ? parse<Content | null>(r.draft, null) : null,
     title: content.title || r.name.replace(/[-_]+/g, " "), tagline: content.tagline || r.description || "" };
 }
 export const live = () => all(`SELECT * FROM projects WHERE ${LIVE} ORDER BY rank, pushed_at DESC`).map(hydrate);

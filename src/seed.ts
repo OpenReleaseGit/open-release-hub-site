@@ -1,7 +1,8 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { one, run, now } from "./db.ts";
 import { DEMO, GITHUB_OWNER, ROOT } from "./config.ts";
+import { store } from "./art.ts";
 import { slugify } from "./github.ts";
 import { saveArticle } from "./news.ts";
 
@@ -12,7 +13,8 @@ export async function seedDemo() {
   for (const a of [...NEWS].reverse()) saveArticle({ ...a, automatic: true }, "live");
   for (const s of SEED) {
     const file = join(ROOT, "demo/readmes", `${s.name}.md`), live = DEMO_LIVE.includes(s.name);
-    run(`INSERT INTO projects(repo,slug,visibility,name,description,rank,pushed_at,readme,content,glyph,audience,updated_at,approved,approved_at) VALUES(?,?,'public',?,?,?,?,?,?,?,?,?,?,?)`,
-      `${GITHUB_OWNER}/${s.name}`, slugify(s.content?.title ?? s.name), s.name, s.content?.tagline ?? "", s.rank ?? 100, s.pushed, s.readme && existsSync(file) ? readFileSync(file, "utf8") : "", JSON.stringify(s.content ?? {}), s.glyph ?? "", s.audience ?? "", now(), +live, live ? now() : null);
+    const pics = readdirSync(join(ROOT, "demo/art")).filter(f => new RegExp(`^${slugify(s.content?.title ?? s.name)}-\\d\\.jpg$`).test(f)).sort().map(f => store(new Uint8Array(readFileSync(join(ROOT, "demo/art", f)))));
+    run(`INSERT INTO projects(art,repo,slug,visibility,name,description,rank,pushed_at,readme,content,glyph,audience,updated_at,approved,approved_at) VALUES(?,?,?,'public',?,?,?,?,?,?,?,?,?,?,?)`,
+      JSON.stringify(pics), `${GITHUB_OWNER}/${s.name}`, slugify(s.content?.title ?? s.name), s.name, s.content?.tagline ?? "", s.rank ?? 100, s.pushed, s.readme && existsSync(file) ? readFileSync(file, "utf8") : "", JSON.stringify(s.content ?? {}), s.glyph ?? "", s.audience ?? "", now(), +live, live ? now() : null);
   }
 }

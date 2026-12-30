@@ -2,10 +2,13 @@ import type { Child } from "hono/jsx";
 import { raw } from "hono/html";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { BASE_URL, GITHUB_OWNER, ROOT } from "../config.ts";
+import { BASE_URL, DEMO, GITHUB_OWNER, ROOT } from "../config.ts";
 import { asset } from "../assets.ts";
 import { AUDIENCES, downloadsFor, live, releasesOf, type Project } from "../projects.ts";
 import { GLYPHS, SYMBOL_ARROW, SYMBOL_RING, glyphSvg, guessGlyph } from "../glyphs.ts";
+import { WORDMARK_BOX, WORDMARK_REST } from "../wordmark.ts";
+import { alt } from "../art.ts";
+import { NETWORKS, addressOf, socialLinks } from "../social-links.ts";
 import { renderMarkdown } from "../markdown.ts";
 import { all, setting } from "../db.ts";
 import { liveNews, type Article } from "../news.ts";
@@ -19,7 +22,9 @@ export const Mark = ({ big }: { big?: boolean }) => <svg class={big ? "m" : unde
 export const Icon = ({ id }: { id: string }) => <svg class="ico" viewBox="0 0 100 100" aria-hidden="true">{raw(glyphSvg(id).replaceAll('"#D2FF15"', '"var(--g)"').replaceAll('"#fff"', '"var(--w)"'))}</svg>;
 const ld = (o: unknown) => <script type="application/ld+json">{raw(JSON.stringify(o).replace(/</g, "\\u003c"))}</script>;
 
-const ORG = { "@type": "Organization", "@id": `${BASE_URL}/#org`, name: "OpenRelease", url: BASE_URL, logo: `${BASE_URL}/icon-512.png`, sameAs: [GH] };
+const ORG = { "@type": "Organization", "@id": `${BASE_URL}/#org`, name: "OpenRelease", url: BASE_URL, logo: `${BASE_URL}/icon-512.png`, get sameAs() { return socialLinks().map(l => l.url); } };
+/** The brand kit wordmark: the icon is the O. */
+export const Wordmark = ({ c }: { c?: string }) => <svg class={c} viewBox={WORDMARK_BOX} aria-hidden="true" fill="currentColor"><path d={SYMBOL_RING} /><path d={SYMBOL_ARROW} /><path d={WORDMARK_REST} /></svg>;
 interface Page { path: string; title: string; description: string; og?: string; ld?: unknown[]; body?: string; scene?: { file: "home.js" | "monuments.js" | "news.js" | "about.js" | "lab.js"; data: Record<string, unknown> }; children?: Child; noindex?: boolean; nav?: string; foot?: boolean }
 const art = (id: string) => (GLYPHS[id] ?? GLYPHS.code!).svg;
 const json = (o: unknown) => raw(JSON.stringify(o).replace(/</g, "\\u003c"));
@@ -40,25 +45,28 @@ function Layout(o: Page) {
     {setting("google_verify") ? <meta name="google-site-verification" content={setting("google_verify")} /> : null}{setting("bing_verify") ? <meta name="msvalidate.01" content={setting("bing_verify")} /> : null}
     <style>{raw(css)}</style>
     {(o.ld ?? []).length ? ld({ "@context": "https://schema.org", "@graph": o.ld }) : null}
-    <script type="speculationrules">{raw(JSON.stringify({ prefetch: [{ where: { and: [{ href_matches: "/*" }, { not: { href_matches: "/admin*" } }, { not: { href_matches: "/get/*" } }] }, eagerness: "moderate" }] }))}</script>
+    <script type="speculationrules">{raw(JSON.stringify({ prefetch: [{ where: { and: [{ href_matches: "/*" }, { not: { href_matches: "/get/*" } }] }, eagerness: "moderate" }] }))}</script>
     <script type="module" src={asset("main.js")}></script>
   </head><body class={o.body}>
     <a class="skip" href="#main">Skip to content</a>
     {o.scene ? <><canvas id="stage" aria-hidden="true"></canvas><svg class="wait" viewBox="0 0 100 100" aria-hidden="true"><path d={SYMBOL_RING} /><path d={SYMBOL_ARROW} /></svg><script type="application/json" id="scene" data-src={asset(o.scene.file)}>{json({ ...o.scene.data, kernel: asset("blood.wasm", true) })}</script></> : null}
-    <header class="top"><a class="mark" href="/" aria-label="OpenRelease home"><svg viewBox="0 0 100 100" aria-hidden="true"><path d={SYMBOL_RING} /><path d={SYMBOL_ARROW} /></svg></a>
+    <header class="top"><a class="mark" href="/" aria-label="OpenRelease home"><Wordmark /></a>
       <nav aria-label="Main">{NAV.map(([k, l]) => <a href={`/${k}`} aria-current={o.nav === k ? "page" : undefined}>{l}</a>)}<a href={GH}>GitHub</a></nav><button class="burger" type="button">Menu</button></header>
     <dialog class="menu" aria-label="Menu"><button type="button">Close</button><nav>{NAV.map(([k, l]) => <a href={`/${k}`}>{l}</a>)}<a href={GH}>GitHub</a></nav></dialog>
     <main id="main">{o.children}</main>
-    {o.foot === false ? null : <footer class="foot"><Links /></footer>}
+    {o.foot === false ? null : <footer class="foot"><a class="word" href="/" aria-label="OpenRelease home"><Wordmark /></a><Links /></footer>}
   </body></html>;
 }
 const NAV = [["projects", "Projects"], ["news", "News"], ["lab", "Lab"], ["about", "About"]] as const;
-const Links = () => <div class="base"><span>OpenRelease</span>{live().length ? Object.entries(AUDIENCES).filter(([k]) => live().some(p => p.audience === k)).map(([k, a]) => <a href={`/for/${k}`}>{a.name}</a>) : null}<a href="/news">News</a><a href="/lab">Lab</a><a href="/about">About</a><a href="/releases">Releases</a><a href={GH}>GitHub</a></div>;
+const Social = () => <ul class="social" aria-label="OpenRelease elsewhere">{socialLinks().map(l => <li><a href={l.url} rel="me noopener" aria-label={l.name} title={l.name}><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d={l.icon} /></svg></a></li>)}{DEMO ? NETWORKS.slice(0, 9).filter(n => !addressOf(n.id)).map(n => <li class="todo" title={`${n.name}: add the link in the admin`}><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d={n.icon} /></svg></li>) : null}</ul>;
+const Links = () => <div class="base"><Social /><nav aria-label="Footer"><a href="/projects">Projects</a>{live().length ? Object.entries(AUDIENCES).filter(([k]) => live().some(p => p.audience === k)).map(([k, a]) => <a href={`/for/${k}`}>{a.name}</a>) : null}<a href="/news">News</a><a href="/lab">Lab</a><a href="/about">About</a><a href="/releases">Releases</a></nav></div>;
 const itemList = (list: Project[]) => ({ "@type": "ItemList", itemListElement: list.map((p, i) => ({ "@type": "ListItem", position: i + 1, url: `${BASE_URL}/projects/${p.slug}`, name: p.title })) });
 const crumbs = (...c: [string, string][]) => ({ "@type": "BreadcrumbList", itemListElement: c.map(([name, path], i) => ({ "@type": "ListItem", position: i + 1, name, item: BASE_URL + path })) });
 const MainButton = ({ p }: { p: Project }) => { const d = downloadsFor(p)[0]!;
   return d.kind === "source" && p.content.steps?.length ? <a class="btn" href={`/projects/${p.slug}#install`}>Set it up</a> : <a class="btn" href={`/get/${p.slug}/0`} rel="nofollow">{d.kind === "source" ? "Get the source" : d.platform ? `Download for ${d.platform}` : "Download"}</a>; };
-const Flat = ({ id }: { id: string }) => <svg class="still" viewBox="0 0 100 100" aria-hidden="true">{raw(art(id))}</svg>;
+/** What stands on the water for a project: its uploaded images, or its glass symbol until there are some. */
+const Flat = ({ p, id = p ? glyphOf(p) : "symbol", eager }: { p?: Project; id?: string; eager?: boolean }) => p?.art.length ? <img class="still shot" src={`/art/${p.art[0]!.f}`} width={p.art[0]!.w} height={p.art[0]!.h} alt={alt(p, p.art[0]!)} loading={eager ? undefined : "lazy"} decoding="async" /> : <svg class="still" viewBox="0 0 100 100" aria-hidden="true">{raw(art(id))}</svg>;
+const shots = (p: Project, all = false) => (p.art.length ? JSON.stringify((all ? p.art : p.art.slice(0, 3)).map(a => [`/art/${a.f}`, +(a.w / a.h).toFixed(4)])) : undefined);
 
 /** The home page is a film about the icon. It names no projects, so it never needs editing when they change. */
 export function Home() {
@@ -75,7 +83,7 @@ export function ProjectsPage({ audience }: { audience?: string }) {
   return <Layout path={path} nav="projects" noindex={!list.length} title={a ? `${a.h1} | OpenRelease` : "All projects | OpenRelease"} description={a?.description ?? "Every OpenRelease app, one screen each: desktop tools, Home Assistant add-ons, TV apps and self-hosted software. Download links, guides and source code."}
     scene={{ file: "monuments.js", data: { glyphs: Object.fromEntries(ids.map(g => [g, art(g)])) } }} ld={[ORG, { "@type": "CollectionPage", url: BASE_URL + path, name: a?.h1 ?? "All projects", mainEntity: itemList(list) }, crumbs(["Home", "/"], [a?.name ?? "Projects", path])]}>
     <h1 class="sr">{a?.h1 ?? "All projects"}</h1>
-    {list.length ? list.map(p => <section class="stop" data-glyph={glyphOf(p)}><Flat id={glyphOf(p)} /><a class="slab" href={`/projects/${p.slug}`}><strong style={`--n:${p.title.length}`}>{p.title}</strong><span>{p.tagline}</span></a></section>)
+    {list.length ? list.map((p, i) => <section class="stop" data-glyph={glyphOf(p)} data-art={shots(p)}><Flat p={p} eager={!i} /><a class="slab" href={`/projects/${p.slug}`}><strong style={`--n:${p.title.length}`}>{p.title}</strong><span>{p.tagline}</span></a></section>)
       : <section class="stop" data-glyph="symbol"><Flat id="symbol" /><a class="slab" href={GH}><strong style="--n:15">Nothing out yet</strong><span>The first ones will land here. Until then, watch the work on GitHub.</span></a></section>}
     {list.length > 1 || a ? <section class="run"><nav class="filter" aria-label="Audience"><a href="/projects" aria-current={a ? undefined : "page"}>Everything</a>{Object.entries(AUDIENCES).filter(([k]) => everything.some(p => p.audience === k)).map(([k, x]) => <a href={`/for/${k}`} aria-current={k === audience ? "page" : undefined}>{x.name}</a>)}</nav>
       <p>{list.map((p, i) => <><a href={`/projects/${p.slug}`}>{p.title}</a>{i < list.length - 1 ? <span class="faint">, </span> : null}</>)}</p></section> : null}
@@ -84,20 +92,21 @@ export function ProjectsPage({ audience }: { audience?: string }) {
 export function ProjectPage({ p }: { p: Project }) {
   const c = p.content, dl = downloadsFor(p), rel = releasesOf(p.id, 3), v = rel.find(r => !r.prerelease), url = `${BASE_URL}/projects/${p.slug}`, g = glyphOf(p);
   const everything = live(), at = everything.findIndex(x => x.id === p.id), next = everything.length > 1 ? everything[(at + 1) % everything.length]! : undefined, aud = AUDIENCES[p.audience];
-  const app = { "@type": "SoftwareApplication", "@id": `${url}#app`, name: p.title, description: c.seoDescription ?? p.tagline, url, applicationCategory: c.category ?? "UtilitiesApplication", operatingSystem: c.platforms, softwareVersion: v?.tag, dateModified: p.pushed_at ?? undefined, image: `${BASE_URL}/og/${p.slug}.jpg`, downloadUrl: `${BASE_URL}/get/${p.slug}/0`, license: p.license ? `https://spdx.org/licenses/${p.license}` : undefined, author: { "@id": ORG["@id"] }, featureList: c.features?.map(f => f.title) };
+  const app = { "@type": "SoftwareApplication", "@id": `${url}#app`, name: p.title, description: c.seoDescription ?? p.tagline, url, applicationCategory: c.category ?? "UtilitiesApplication", operatingSystem: c.platforms, softwareVersion: v?.tag, dateModified: p.pushed_at ?? undefined, image: `${BASE_URL}/og/${p.slug}.jpg`, screenshot: p.art.length ? p.art.map(a => `${BASE_URL}/art/${a.f}`) : undefined, downloadUrl: `${BASE_URL}/get/${p.slug}/0`, license: p.license ? `https://spdx.org/licenses/${p.license}` : undefined, author: { "@id": ORG["@id"] }, featureList: c.features?.map(f => f.title) };
   return <Layout path={`/projects/${p.slug}`} nav="projects" og={p.slug} title={c.seoTitle ?? `${p.title} | OpenRelease`} description={c.seoDescription ?? p.tagline} scene={{ file: "monuments.js", data: { glyphs: Object.fromEntries([g, ...(next ? [glyphOf(next)] : [])].map(x => [x, art(x)])) } }}
     ld={[ORG, app, { "@type": "SoftwareSourceCode", name: p.title, codeRepository: `https://github.com/${p.repo}`, programmingLanguage: p.language ?? undefined, targetProduct: { "@id": app["@id"] } }, crumbs(["Home", "/"], ["Projects", "/projects"], [p.title, `/projects/${p.slug}`]), ...(c.faq?.length ? [{ "@type": "FAQPage", mainEntity: c.faq.map(f => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) }] : [])]}>
-    <section class="stop" data-glyph={g}><Flat id={g} /><div class="slab"><h1 style={`--n:${p.title.length}`}>{p.title}</h1><span>{p.tagline}</span><div class="acts"><MainButton p={p} /><a class="plain" href={`https://github.com/${p.repo}`}>Read the source on GitHub</a></div></div></section>
+    <section class="stop" data-glyph={g} data-art={shots(p, true)}><Flat p={p} eager /><div class="slab"><h1 style={`--n:${p.title.length}`}>{p.title}</h1><span>{p.tagline}</span><div class="acts"><MainButton p={p} /><a class="plain" href={`https://github.com/${p.repo}`}>Read the source on GitHub</a></div></div></section>
     <section class="sheet"><p class="lead">{c.summary ?? p.tagline}</p>
       <dl class="facts">{([["Runs on", c.platforms], ["You need", c.requirements], ["Version", v?.tag], ["Updated", day(p.pushed_at)], ["Written in", p.language], ["License", p.license], ["Stars", p.stars ? String(p.stars) : ""]] as [string, string | undefined | null][]).filter(f => f[1]).map(([k, x]) => <div><dt>{k}</dt><dd>{x}</dd></div>)}{aud ? <div><dt>Made for</dt><dd><a href={`/for/${p.audience}`}>{aud.name}</a></dd></div> : null}</dl>
-      {c.features?.length ? <div class="does">{c.features.map(f => <div><h3>{f.title}</h3><p>{f.text}</p></div>)}</div> : null}</section>
+      {c.features?.length ? <div class="does">{c.features.map(f => <div><h3>{f.title}</h3><p>{f.text}</p></div>)}</div> : null}
+      {p.art.length > 1 ? <div class="shots">{p.art.slice(1).map(a => <img src={`/art/${a.f}`} width={a.w} height={a.h} alt={alt(p, a)} loading="lazy" decoding="async" />)}</div> : null}</section>
     <section class="go" id="install"><h2>Get it running</h2>{c.steps?.length ? <ol class="steps">{c.steps.map(s => <li><span>{s}</span></li>)}</ol> : null}
       <ul class="files" id="download">{dl.map((d, i) => <li><a href={`/get/${p.slug}/${i}`} rel="nofollow">{d.label}</a><span>{[d.platform, size(d.size)].filter(Boolean).join(", ")}</span></li>)}</ul></section>
     {c.faq?.length || rel.length || p.readme ? <section class="sheet">
       {c.faq?.length ? <><h2>Questions</h2>{c.faq.map(f => <details class="q"><summary>{f.q}</summary><p>{f.a}</p></details>)}</> : null}
       {rel.length ? <div class="gap"><h2>What changed</h2>{rel.map((r, i) => <details class="q" open={i === 0}><summary>{r.title || r.tag}</summary><div class="doc">{raw(renderMarkdown(r.notes || "No notes for this version.", p))}</div></details>)}</div> : null}
       {p.readme ? <div class="gap"><h2>The README</h2><div class="doc clip" id="readme">{raw(renderMarkdown(p.readme, p))}</div><div class="acts"><button class="btn" type="button" data-more="readme">Show all of it</button></div></div> : null}</section> : null}
-    {next ? <section class="stop" data-glyph={glyphOf(next)}><Flat id={glyphOf(next)} /><a class="slab" href={`/projects/${next.slug}`}><strong style={`--n:${next.title.length}`}>{next.title}</strong><span>{next.tagline}</span></a></section> : null}
+    {next ? <section class="stop" data-glyph={glyphOf(next)} data-art={shots(next)}><Flat p={next} /><a class="slab" href={`/projects/${next.slug}`}><strong style={`--n:${next.title.length}`}>{next.title}</strong><span>{next.tagline}</span></a></section> : null}
   </Layout>;
 }
 const newsLd = (a: Article) => ({ "@type": "NewsArticle", headline: a.title, description: a.dek, datePublished: a.published_at, dateModified: a.updated_at, url: `${BASE_URL}/news/${a.slug}`, image: `${BASE_URL}/og/news-${a.slug}.jpg`, articleSection: a.topic, author: { "@id": ORG["@id"] }, publisher: { "@id": ORG["@id"] }, isBasedOn: a.sources.map(s => s.url) });

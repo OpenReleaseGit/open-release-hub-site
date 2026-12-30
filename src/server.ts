@@ -1,11 +1,11 @@
 import { app } from "./app.tsx";
-import { BASE_URL, DEMO, HOST, PORT, SETUP_TOKEN } from "./config.ts";
+import { ADMIN, BASE_URL, DEMO, HOST, PORT, SETUP_TOKEN } from "./config.ts";
 import { hasAdmin } from "./auth.ts";
 import { seedDemo } from "./seed.ts";
 import { startClock } from "./automation.ts";
 await seedDemo();
-const server = Bun.serve({ hostname: HOST, port: PORT, maxRequestBodySize: 6_000_000, idleTimeout: 200, fetch: (req, server) => app.fetch(req, { server }) });
+const server = Bun.serve({ hostname: HOST, port: PORT, maxRequestBodySize: 40_000_000, idleTimeout: 200, fetch: (req, server) => app.fetch(req, { server }) });
 console.log(`OpenRelease is running at ${BASE_URL}${DEMO ? " (local preview, automation off)" : ""}`);
-if (!hasAdmin()) console.log(`Create your admin account at ${BASE_URL}/admin/setup\nSetup code: ${SETUP_TOKEN}`);
+console.log(hasAdmin() ? `Admin: ${BASE_URL}${ADMIN}` : `Create your admin account at ${BASE_URL}${ADMIN}/setup\nSetup code: ${SETUP_TOKEN}`);
 startClock();
 for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => { server.stop(); process.exit(0); });

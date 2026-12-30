@@ -43,6 +43,8 @@ CREATE TABLE articles(id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE, title T
 CREATE INDEX articles_live ON articles(status, published_at);
 CREATE TABLE feeds(id INTEGER PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL UNIQUE, enabled INTEGER NOT NULL DEFAULT 1, error TEXT NOT NULL DEFAULT '', checked_at TEXT);
 CREATE TABLE feed_items(url TEXT PRIMARY KEY, feed_id INTEGER NOT NULL REFERENCES feeds(id) ON DELETE CASCADE, title TEXT NOT NULL, excerpt TEXT NOT NULL DEFAULT '', published_at TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0);
+`, `
+ALTER TABLE projects ADD COLUMN art TEXT NOT NULL DEFAULT '[]';
 `];
 const at = (db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
 for (let i = at; i < migrations.length; i++) db.transaction(() => { db.exec(migrations[i]!); db.exec(`PRAGMA user_version=${i + 1}`); })();

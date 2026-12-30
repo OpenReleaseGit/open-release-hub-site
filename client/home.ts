@@ -1,4 +1,4 @@
-import { AmbientLight, DirectionalLight, PointLight, Quaternion, Vector3 } from "three";
+import { AmbientLight, DirectionalLight, PointLight, Quaternion, Vector2, Vector3 } from "three";
 import { clamp, environment, makeStage, mix, ramp } from "./stage.ts";
 import { makeLake } from "./lake.ts";
 import { ICON, makeComet, makeGlass } from "./glass.ts";
@@ -6,11 +6,12 @@ import { makeTunnel } from "./tunnel.ts";
 import { makeCity } from "./city.ts";
 import { lettering, makeSwarm, type Cloud } from "./swarm.ts";
 import { makeSound } from "./sound.ts";
+import { makeUniverse } from "./universe.ts";
 
 /*
- * One film, scrubbed by scroll. Letting go of the glass plays it from start to finish.
- *   .00 the glass over black water    .03 it breaks, slowly    .16 the tunnel    .34 the city at street level
- *   .52 the skyline, read from above  .60 the lights lift off  .72 they speak     .86 dawn, and the glass again
+ * A universe in the shape of the logo, always turning. Hold to pull it in; let go and the film plays to the end.
+ *   .00 the universe                  .03 it bursts            .16 the tunnel    .34 the city at street level
+ *   .52 the skyline, read from above  .60 the lights lift off  .72 they speak     .86 dawn, and the logo in glass
  */
 const REEL: [number, number][] = [[0, 0], [1.2, .035], [4.2, .125], [5.6, .17], [8.6, .335], [11.4, .43], [13.4, .545], [15.4, .59], [17.4, .67], [19.2, .755], [21, .785], [22.6, .865], [25, 1]];
 const at = (t: number) => { for (let i = 1; i < REEL.length; i++) { const [a, x] = REEL[i - 1]!, [b, y] = REEL[i]!; if (t < b) return mix(x, y, (t - a) / (b - a)); } return 1; };
@@ -19,10 +20,12 @@ const HEART = new Vector3(0, 5.6, 0), SKY = new Vector3(0, 130, -70);
 export async function start(canvas: HTMLCanvasElement) {
   await Promise.all([document.fonts.load("700 40px Inter"), document.fonts.ready]);
   const st = makeStage(canvas), { scene, cam, film, bloom, mouse, small } = st; cam.layers.enable(1); scene.environment = environment(st.renderer);
-  const lake = makeLake(cam, small), glass = makeGlass(ICON, { shards: small ? 900 : 2200 }), tunnel = makeTunnel(), city = makeCity(small ? 140 : 170), swarm = makeSwarm(small ? 26000 : 70000), comet = makeComet();
-  glass.group.position.copy(HEART); tunnel.group.position.copy(HEART); lake.u.uAt.value.copy(HEART); scene.add(lake.group, glass.group, tunnel.group, city.group, swarm.points, comet.group);
+  const lake = makeLake(cam, small), glass = makeGlass(ICON), universe = makeUniverse(small), tunnel = makeTunnel(), city = makeCity(small ? 140 : 170), swarm = makeSwarm(small ? 26000 : 70000), comet = makeComet();
+  glass.group.position.copy(HEART); tunnel.group.position.copy(HEART); lake.u.uAt.value.copy(HEART); universe.group.position.copy(HEART); universe.planet.position.set(0, -12.4 - universe.radius, -30); scene.add(universe.group, lake.group, glass.group, tunnel.group, city.group, swarm.points, comet.group);
   const key = new DirectionalLight(0xffffff, 1.2), lamp = new PointLight(0xc8ff20, 0, 40, 1.5); key.position.set(-6, 12, 9); scene.add(key, lamp, new AmbientLight(0xffffff, .04)); for (const l of [key, lamp]) l.layers.enable(2);
 
+  const size = new Vector2(); let seen = false; try { seen = !!sessionStorage.getItem("seen"); sessionStorage.setItem("seen", "1"); } catch {}
+  let birth = seen ? .8 : 0; // the first visit watches it form
   let clouds!: { roofs: Cloud; galaxy: Cloud; words: Cloud; icon: Cloud }, tall = false, roofWide = 0;
   function build() {
     const t = cam.aspect < 1; if (clouds && t === tall) return; tall = t; roofWide = tall ? 46 : 104;
@@ -30,7 +33,7 @@ export async function start(canvas: HTMLCanvasElement) {
     clouds = { roofs: swarm.from(roofs, .8), galaxy: swarm.galaxy(SKY, tall ? 34 : 56, .5), words: swarm.draw(lettering(tall ? ["then", "we", "let", "them", "go"] : ["then we", "let them go"]), tall ? .62 : 2.05, tall ? 22 : 86, 3, SKY),
       icon: swarm.draw((g, w, h) => { const s = h / 100; g.setTransform(s, 0, 0, s, (w - h) / 2, 0); g.fillStyle = "#fff"; for (const d of document.querySelectorAll("#ring path")) g.fill(new Path2D(d.getAttribute("d")!)); }, 1, tall ? 22 : 46, 6, SKY) };
   }
-  st.onResize(() => { build(); const px = st.renderer.getPixelRatio() * innerHeight / 900; swarm.u.uPx.value = lake.px.value = px; read(); });
+  st.onResize(() => { build(); const px = st.renderer.getPixelRatio() * innerHeight / 900; swarm.u.uPx.value = lake.px.value = universe.px.value = px; const b = st.renderer.getDrawingBufferSize(size); universe.size(b.x, b.y); read(); });
 
   /* ---------- Scroll, hold, let go ---------- */
   const track = document.querySelector<HTMLElement>(".trip")!, hold = document.getElementById("hold")!, dial = document.getElementById("dial")!, arc = dial.querySelector("circle:last-child") as SVGCircleElement, sound = makeSound(document.getElementById("sound") as HTMLButtonElement);
@@ -51,25 +54,25 @@ export async function start(canvas: HTMLCanvasElement) {
   /* ---------- The film ---------- */
   const eye = new Vector3(), look = new Vector3(), v = new Vector3(), w = new Vector3(), up3 = new Vector3(0, 1, 0), nose = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -.78).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.PI / 4)), roll = new Quaternion(), zed = new Vector3(0, 0, 1);
   function shoot(dt: number, time: number) {
-    const A = p < .345, C = p >= .345 && p < .72, D = p > .585 && p < .872, E = p >= .872, onLake = A || E, lean = held ? pull : 0;
+    const A = p < .345, C = p >= .345 && p < .72, D = p > .585 && p < .872, E = p >= .872, lean = held ? pull : 0;
     const boom = ramp(.022, .20, p) * 1.05 + clamp((p - .022) / .02) * .06, open = ramp(.075, .17, p); let flash = 0, fov = 36, rush = 0; up3.set(0, 1, 0);
-    lake.group.visible = onLake; glass.group.visible = p < .24 || E; tunnel.group.visible = A && open > 0; city.group.visible = C; swarm.points.visible = D;
+    lake.group.visible = glass.group.visible = E; universe.group.visible = A; tunnel.group.visible = A && open > 0; city.group.visible = C; swarm.points.visible = D;
 
     if (A) {
-      /* Water level, then through the middle of the O and down the tunnel over the lake */
-      const dive = ramp(.03, .155, p), far = tall ? 36 : 20, sway = Math.sin(time * .23);
-      eye.set(mix(4.6 + sway * 1.1 + mouse.x * 1.6, 0, dive), mix(1.55 + mouse.y * .5, HEART.y, dive), mix(far - pull * 2.4, 1.5, dive)); look.set(0, mix(tall ? 5.3 : 5, HEART.y, dive), mix(0, -14, dive)); fov = mix(36 - pull * 3, 64, dive);
+      /* Drifting round it, then through the middle of the O and down the tunnel */
+      birth = Math.min(1, birth + dt / 5.2); const form = p > .02 ? 1 : birth, near = 1 - Math.pow(1 - form, 3), dive = ramp(.03, .155, p), far = (tall ? 36 : 20.5) * mix(2.3, 1, near) - pull * 2.6;
+      const turn = (Math.sin(time * .17) * .36 + mouse.x * .34) * (1 - dive) + (1 - near) * -1.1, rise = (Math.sin(time * .121 + 1) * .13 + mouse.y * .2) * (1 - dive) + (1 - near) * .5;
+      eye.set(Math.sin(turn) * Math.cos(rise) * far, Math.sin(rise) * far, Math.cos(turn) * Math.cos(rise) * far).add(HEART).lerp(v.set(0, HEART.y, 1.5), dive); look.set(0, HEART.y, mix(0, -14, dive)); up3.set(Math.sin(time * .13) * .05 + (1 - near) * .4, 1, 0); fov = mix(36 - pull * 4, 64, dive);
       if (p > .155) { const t = clamp((p - .155) / .19), z = mix(1.5, -tunnel.length + 2, t * t * .35 + t * .65); eye.set(Math.sin(t * 7) * .8, HEART.y + Math.cos(t * 5.3) * .6 - .6, z); look.set(eye.x * .3, HEART.y - .1, z - 12); up3.set(Math.sin(t * 5.2) * .55, 1, 0); fov = mix(64, 82, ramp(0, .3, t)); rush = .035 + .075 * t; flash = ramp(.93, 1, t) * 2.6; }
       eye.x += (Math.sin(time * 67) + Math.sin(time * 41)) * lean * lean * .035; eye.y += Math.cos(time * 73) * lean * lean * .035;
-      const power = 1.7 + Math.sin(time * 1.7) * .08 + pull * 4.2; glass.heat(power); glass.body.visible = p < .024; if (glass.shards) glass.shards.visible = p >= .024; glass.boom.value = boom; glass.body.rotation.y = Math.sin(time * .3) * .10; glass.group.scale.setScalar(1 - lean * .02); (glass.parts[1]!).position.set(-pull * .55, -pull * .55, pull * .9);
-      lake.pull.value = pull; lake.u.uHum.value = pull; lake.u.uDawn.value = 0; lake.u.uRing.value = ramp(.022, .2, p) * 90; lake.u.uRingPower.value = p > .022 ? 1.3 * (1 - ramp(.03, .2, p)) : 0; flash += Math.exp(-Math.pow((p - .026) * 190, 2)) * 1.3 + pull * pull * .035;
+      const U = universe.u; U.uTime.value = time; U.uForm.value = form; U.uPull.value = Math.max(0, pull) * (p < .03 ? 1 : 0); U.uBoom.value = boom; U.uHeat.value = 1 + Math.sin(time * .9) * .10 + pull * 2.6; U.uShow.value = 1 - ramp(.10, .19, p); universe.rocks.visible = p < .16; U.uShow.value *= ramp(.04, .75, form); universe.starry.visible = p < .2;
+      flash += Math.exp(-Math.pow((p - .026) * 190, 2)) * 1.5 + pull * pull * .05 + Math.exp(-Math.pow((birth - .10) * 14, 2)) * (seen || p > .02 ? 0 : .22);
       if (open > 0) tunnel.step(open, time, -eye.z + 9);
-      lamp.position.copy(HEART).setZ(2.5); lamp.intensity = 30 * power * (p < .024 ? 1 : 0);
+      lamp.intensity = 0;
     }
-    /* The arrow: gone in a streak, then your guide */
+    /* The arrow: your guide from the tunnel on */
     comet.group.visible = false;
-    if (p > .023 && p < .1) { const t = ramp(.02, .1, p), s = t * t * 90; comet.group.visible = true; comet.group.scale.setScalar(1); comet.group.quaternion.identity(); comet.group.position.copy(HEART).add(v.set(s, s, t * 10)); }
-    else if (p > .165 && p < .52) { const lead = A ? mix(8, -11.5, ramp(.165, .20, p)) : -10.5; roll.setFromAxisAngle(zed, Math.sin(time * 1.2) * .45 - up3.x * .7); comet.group.visible = true; comet.group.scale.setScalar(A ? .33 : .30); comet.group.quaternion.copy(roll).multiply(nose); }
+    if (p > .165 && p < .52) { const lead = A ? mix(8, -11.5, ramp(.165, .20, p)) : -10.5; roll.setFromAxisAngle(zed, Math.sin(time * 1.2) * .45 - up3.x * .7); comet.group.visible = true; comet.group.scale.setScalar(A ? .33 : .30); comet.group.quaternion.copy(roll).multiply(nose); }
 
     if (C) {
       /* A canyon of windows, then straight up until it reads */
@@ -79,7 +82,7 @@ export async function start(canvas: HTMLCanvasElement) {
       city.u.uTime.value = time; city.u.uGrow.value = .25 + grow * .75; city.u.uFrom.value.set(0, 0, 84); city.u.uLit.value = ramp(.5, .82, q); city.u.uFade.value = 1 - ramp(.60, .70, p); rush = .055 * (1 - climb); flash = Math.max(flash, 1.9 * (1 - ramp(0, .10, q)));
       comet.group.position.set(eye.x * .5 + Math.sin(time * 1.1) * .4, mix(1.25, 30, climb * climb), eye.z - 10.5 - climb * 40); if (climb > .75) comet.group.visible = false;
       lamp.position.copy(comet.group.position); lamp.intensity = 5;
-    } else if (comet.group.visible && p > .165) { comet.group.position.set(eye.x * .45 + Math.sin(time * 1.3) * .3, eye.y - 1.5 + Math.cos(time * 1.1) * .15, eye.z + mix(8, -11.5, ramp(.165, .20, p))); lamp.position.copy(comet.group.position); lamp.intensity = 20; }
+    } else if (comet.group.visible && p > .165) { comet.group.position.set(eye.x * .45 + Math.sin(time * 1.3) * .3, eye.y + mix(5.5, -1.5, ramp(.17, .20, p)) + Math.cos(time * 1.1) * .15, eye.z + mix(8, -11.5, ramp(.165, .20, p))); lamp.position.copy(comet.group.position); lamp.intensity = 20; }
 
     if (D) {
       /* The rooftops come loose. Down becomes up. */
@@ -89,12 +92,12 @@ export async function start(canvas: HTMLCanvasElement) {
       if (mouse.on && tilt > .9) { cam.updateMatrixWorld(); v.set(mouse.tx, mouse.ty, .5).unproject(cam).sub(cam.position); const k = (SKY.z - cam.position.z) / v.z; swarm.u.uTouch.value.set(cam.position.x + v.x * k, cam.position.y + v.y * k, SKY.z); swarm.u.uTouchR.value = 6; } else swarm.u.uTouchR.value = 0;
     }
     if (E) {
-      const q = clamp((p - .872) / .128), a = mix(-.95, .22, 1 - Math.pow(1 - q, 2.4)) + mouse.x * .10, r = mix(tall ? 30 : 17, tall ? 41 : 25, ramp(0, 1, q)); eye.set(Math.sin(a) * r, mix(.8, 2.6, q) + mouse.y * .6, Math.cos(a) * r); look.set(0, tall ? 2.2 : 3.0, 0); fov = 36; glass.body.visible = true; if (glass.shards) glass.shards.visible = false; glass.body.rotation.y = Math.sin(time * .3) * .08; glass.parts[1]!.position.set(0, 0, 0); glass.group.scale.setScalar(1); glass.heat(1.5 + Math.sin(time * 1.7) * .1);
+      const q = clamp((p - .872) / .128), a = mix(-.95, .22, 1 - Math.pow(1 - q, 2.4)) + mouse.x * .10, r = mix(tall ? 30 : 17, tall ? 41 : 25, ramp(0, 1, q)); eye.set(Math.sin(a) * r, mix(.8, 2.6, q) + mouse.y * .6, Math.cos(a) * r); look.set(0, tall ? 2.2 : 3.0, 0); fov = 36; glass.body.rotation.y = Math.sin(time * .3) * .08; glass.parts[1]!.position.set(0, 0, 0); glass.group.scale.setScalar(1); glass.heat(1.5 + Math.sin(time * 1.7) * .1);
       lake.u.uDawn.value = ramp(0, .8, q); lake.u.uHum.value = 0; lake.pull.value = 0; lake.u.uRing.value = q * 80; lake.u.uRingPower.value = .7 * (1 - ramp(0, .6, q)); lamp.position.copy(HEART).setZ(2.5); lamp.intensity = 34; flash = Math.max(flash, 2.8 * (1 - ramp(0, .16, q)));
     }
     cam.position.copy(eye); cam.up.copy(up3).normalize(); cam.lookAt(look); if (Math.abs(cam.fov - fov) > .005) { cam.fov = fov; cam.updateProjectionMatrix(); }
-    lake.step(dt); if (glass.shards) (glass.shards.material as any).uniforms.uTime.value = time;
-    film.uRush!.value = rush + Math.min(.08, speed * .3); film.uFlash!.value = flash; film.uAber!.value = .0014 + pull * .004 + rush * .012 + (p > .022 && p < .06 ? .004 : 0); bloom.strength = E ? .17 : C ? .34 : .22; bloom.radius = .62; bloom.threshold = 1; film.uExposure!.value = E ? .92 : 1.12;
+    lake.step(dt); if (A) universe.march(st.renderer, cam);
+    film.uRush!.value = rush + Math.min(.08, speed * .3); film.uFlash!.value = flash; film.uAber!.value = (p < .02 ? .0005 : .0014) + pull * .004 + rush * .012 + (p > .022 && p < .06 ? .004 : 0); bloom.strength = E ? .17 : C ? .34 : p < .16 ? .13 : .22; bloom.radius = .62; bloom.threshold = 1; film.uExposure!.value = E ? .92 : 1.12;
     document.body.dataset.tone = "light"; document.body.classList.toggle("moving", p > .012); arc.style.strokeDashoffset = String(151 * (1 - pull)); sound.level(pull, rush * 3);
   }
   st.resize(); read(); p = last = want; shoot(1 / 60, 0); st.renderer.compile(scene, cam); st.render();
