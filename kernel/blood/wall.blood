@@ -1,0 +1,47 @@
+/// The same step as ../kernel.ts. See that file for the layout of `s` and `p`.
+namespace openrelease.wall
+
+pub const STRIDE: u64 = 12
+
+@export("b_wall_step")
+pub fn step(mut s: [f32], p: [f32]) -> u32 {
+    if p.len < 8 { return 0u32 }
+    let dt: f32 = p[0]
+    let k: f32 = p[1]
+    let damp: f32 = p[2]
+    let px: f32 = p[3]
+    let py: f32 = p[4]
+    let r2: f32 = p[5]
+    let ease: f32 = p[6]
+    let soft: f32 = p[7]
+    let tiles: u64 = s.len / STRIDE
+    for q in 0..tiles {
+        let i: u64 = q * STRIDE
+        let wait: f32 = s[i + 9] - dt
+        s[i + 9] = wait
+        let goal: f32 = if wait > 0.0f32 { s[i + 10] } else { s[i + 8] }
+        let av: f32 = (s[i + 3] + (goal - s[i + 2]) * k * dt) * damp
+        s[i + 3] = av
+        s[i + 2] = s[i + 2] + av * dt
+        let dx: f32 = px - s[i]
+        let dy: f32 = py - s[i + 1]
+        let d2: f32 = dx * dx + dy * dy
+        let up: f32 = 0.0f32
+        let hx: f32 = 0.70710678f32
+        let hy: f32 = 0.70710678f32
+        let e: f32 = ease
+        if d2 < r2 {
+            let d: f32 = std.f32.sqrt(d2 + 0.0001f32)
+            up = 1.0f32 - d2 / r2
+            hx = dx / d
+            hy = dy / d
+            e = ease * 3.0f32
+        }
+        s[i + 4] = s[i + 4] + (hx - s[i + 4]) * e
+        s[i + 5] = s[i + 5] + (hy - s[i + 5]) * e
+        let lv: f32 = (s[i + 7] + (up - s[i + 6]) * 150.0f32 * dt) * soft
+        s[i + 7] = lv
+        s[i + 6] = s[i + 6] + lv * dt
+    }
+    tiles.to_u32()
+}

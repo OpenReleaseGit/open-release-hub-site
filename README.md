@@ -9,7 +9,7 @@ bun install
 bun run demo
 ```
 
-Open http://127.0.0.1:4310. The preview approves twelve projects for show and sends nothing.
+Open http://127.0.0.1:4310. The preview fills itself with sample projects from `demo/` and sends nothing. The real site never reads that folder: its projects come only from GitHub and your approval.
 
 ## Put it online
 
@@ -57,9 +57,11 @@ This uses OpenAI's Sign in with ChatGPT flow for open-source apps, so AI work ru
 
 An automatic reply goes out only when the AI is sure enough, finds no risk, links nowhere but here and your GitHub, and stays under the daily limit. Everything else waits in the inbox. If a platform fails midway, the hub asks you to check instead of risking a double post.
 
-## The 3D scene and Blood
+## The home page, the wall and Blood
 
-`client/scene.ts` draws with Three.js. The physics for each cube lives in `kernel/`, written twice: in Blood for WebAssembly and in TypeScript. Blood is a pre-alpha language, so the TypeScript one runs unless you build the other:
+The home page is one unbroken shot of the icon, scrubbed by scroll or set off by holding and letting go. It lives in `client/home.ts` and names no projects. The projects pages draw each project on a wall of arrow tiles (`client/wall.ts`, `client/gallery.ts`). Without WebGL, on a data saver or with reduced motion, visitors get plain posters with the same words and links.
+
+Every tile sits on its own spring. That physics lives in `kernel/`, written twice: in Blood for WebAssembly and in TypeScript. Blood is a pre-alpha language, so the TypeScript one runs unless you build the other:
 
 ```bash
 bun run build:blood   # needs Blood, Clang and wasm-ld; checks both give the same result
@@ -76,4 +78,4 @@ bun test
 bun run typecheck
 ```
 
-Every shape starts as a small drawing in `src/glyphs.ts`. White parts become graphite cubes and lime parts become glass. Add one there and it works as an icon, a share image and a 3D shape.
+Every shape starts as a small drawing in `src/glyphs.ts`. White parts turn graphite on the wall and lime parts stay lime. Add one there and it works as an icon, a share image and a picture on the wall.

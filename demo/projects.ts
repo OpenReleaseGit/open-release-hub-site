@@ -1,8 +1,7 @@
 import type { Content } from "../src/projects.ts";
 export interface Seed { name: string; pushed: string; rank?: number; glyph?: string; audience?: string; content?: Content; readme?: boolean }
 /**
- * Public repos as of 29 December 2026, so the hub has something to show before its first sync.
- * Every one starts unapproved. Copy is written from each project's own README.
+ * Sample data for `bun run demo` only. The real site never loads this file; its projects come from GitHub.
  */
 export const SEED: Seed[] = [
   { name: "Inkframe-Studio", pushed: "2026-12-30T00:34:43Z", rank: 1, glyph: "manga", audience: "creators", readme: true, content: {

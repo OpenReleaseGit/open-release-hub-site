@@ -1,6 +1,6 @@
 /**
- * One drawing per project, on a 100 x 100 grid. White areas become graphite cubes and lime areas
- * become glass cubes in the 3D scene; the same markup is the flat icon and the share image.
+ * One drawing per project, on a 100 x 100 grid. On the wall, white areas turn graphite and lime
+ * areas stay lime; the same markup is the flat icon and the share image.
  */
 const L = "#D2FF15", W = "#fff";
 export const SYMBOL_RING = "M45 3 A47 47 0 1 0 97 55 H78 A28.3 28.3 0 1 1 45 22Z";

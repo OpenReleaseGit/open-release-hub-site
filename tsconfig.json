@@ -6,5 +6,5 @@
     "strict": true, "skipLibCheck": true, "noEmit": true,
     "allowImportingTsExtensions": true, "noUncheckedIndexedAccess": false
   },
-  "include": ["src", "client", "scripts", "test", "kernel", "seed"]
+  "include": ["src", "client", "scripts", "test", "kernel", "demo"]
 }

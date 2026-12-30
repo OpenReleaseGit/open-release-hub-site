@@ -1,39 +1,35 @@
 /**
- * Cube physics. One flat Float32Array, 16 numbers per cube:
- *   0-2 position  3 scale  4-6 velocity  7 tint  8-10 target  11 target scale  12 target tint  13 seed  14 tumble  15 unused
- * and one of 12 settings:
- *   0 dt  1 stiffness  2 damping  3 ease  4 cos(spin)  5 sin(spin)  6-8 swirl axis  9-10 pointer x,y  11 pointer radius squared
+ * Physics for the wall: thousands of arrow tiles, each on its own spring. 12 numbers per tile:
+ *   0-1 place  2 flip angle  3 flip speed  4-5 heading  6 lift  7 lift speed  8 next angle  9 wait  10 angle until then  11 seed
+ * and 8 settings:
+ *   0 dt  1 flip stiffness  2 flip damping  3-4 pointer  5 pointer radius squared  6 heading ease  7 lift damping
  *
- * blood/cubes.blood is the same function in Blood. test/kernel.test.ts holds the two together.
+ * blood/wall.blood is the same function in Blood. test/kernel.test.ts holds the two together.
  */
-export const STRIDE = 16, PARAMS = 12;
+export const STRIDE = 12, PARAMS = 8;
 export function step(s: Float32Array, p: Float32Array): void {
-  const dt = p[0]!, stiff = p[1]!, damp = p[2]!, ease = p[3]!, c = p[4]!, n = p[5]!, wx = p[6]!, wy = p[7]!, wz = p[8]!, px = p[9]!, py = p[10]!, pr = p[11]!;
+  const dt = p[0]!, k = p[1]!, damp = p[2]!, px = p[3]!, py = p[4]!, r2 = p[5]!, ease = p[6]!, soft = p[7]!;
   for (let i = 0; i + STRIDE <= s.length; i += STRIDE) {
-    const x = s[i]!, y = s[i + 1]!, z = s[i + 2]!;
-    const tx = s[i + 8]! * c - s[i + 10]! * n, tz = s[i + 8]! * n + s[i + 10]! * c, ty = s[i + 9]!;
-    s[i + 8] = tx; s[i + 10] = tz;
-    const seed = s[i + 13]!, k = stiff * (0.55 + seed);
-    let ax = (tx - x) * k + (wy * z - wz * y), ay = (ty - y) * k + (wz * x - wx * z), az = (tz - z) * k + (wx * y - wy * x);
-    const dx = x - px, dy = y - py, d2 = dx * dx + dy * dy;
-    if (d2 < pr) { const f = (1 - d2 / pr) * 46; ax += dx * f; ay += dy * f; az += (seed - 0.5) * f * 5; }
-    const vx = (s[i + 4]! + ax * dt) * damp, vy = (s[i + 5]! + ay * dt) * damp, vz = (s[i + 6]! + az * dt) * damp;
-    s[i + 4] = vx; s[i + 5] = vy; s[i + 6] = vz;
-    s[i] = x + vx * dt; s[i + 1] = y + vy * dt; s[i + 2] = z + vz * dt;
-    s[i + 3] = s[i + 3]! + (s[i + 11]! - s[i + 3]!) * ease;
-    s[i + 7] = s[i + 7]! + (s[i + 12]! - s[i + 7]!) * ease;
+    const wait = s[i + 9]! - dt; s[i + 9] = wait;
+    const goal = wait > 0 ? s[i + 10]! : s[i + 8]!;
+    const av = (s[i + 3]! + (goal - s[i + 2]!) * k * dt) * damp;
+    s[i + 3] = av; s[i + 2] = s[i + 2]! + av * dt;
+    const dx = px - s[i]!, dy = py - s[i + 1]!, d2 = dx * dx + dy * dy;
+    let up = 0, hx = 0.70710678, hy = 0.70710678, e = ease;
+    if (d2 < r2) { const d = Math.sqrt(d2 + 0.0001); up = 1 - d2 / r2; hx = dx / d; hy = dy / d; e = ease * 3; }
+    s[i + 4] = s[i + 4]! + (hx - s[i + 4]!) * e; s[i + 5] = s[i + 5]! + (hy - s[i + 5]!) * e;
+    const lv = (s[i + 7]! + (up - s[i + 6]!) * 150 * dt) * soft;
+    s[i + 7] = lv; s[i + 6] = s[i + 6]! + lv * dt;
   }
 }
 export interface Kernel { name: "blood" | "typescript"; state: Float32Array; params: Float32Array; step(): void }
 /** Uses the Blood WebAssembly module when the build has one, and this file when it doesn't. */
 export async function loadKernel(count: number, url?: string): Promise<Kernel> {
-  const floats = count * STRIDE;
   if (url) try {
-    const res = await fetch(url);
-    const { instance } = await WebAssembly.instantiate(await res.arrayBuffer(), {});
-    return bindWasm(instance.exports as any, floats);
+    const { instance } = await WebAssembly.instantiate(await (await fetch(url)).arrayBuffer(), {});
+    return bindWasm(instance.exports as any, count * STRIDE);
   } catch (e) { console.warn("Blood kernel unavailable, using TypeScript.", e); }
-  const state = new Float32Array(floats), params = new Float32Array(PARAMS);
+  const state = new Float32Array(count * STRIDE), params = new Float32Array(PARAMS);
   return { name: "typescript", state, params, step: () => step(state, params) };
 }
 export function bindWasm(e: any, floats: number): Kernel {
@@ -41,5 +37,5 @@ export function bindWasm(e: any, floats: number): Kernel {
   const a = e.blood_alloc(floats * 4, 16) >>> 0, b = e.blood_alloc(PARAMS * 4, 16) >>> 0;
   if (!a || !b) throw new Error("out of memory");
   const state = new Float32Array(e.memory.buffer, a, floats), params = new Float32Array(e.memory.buffer, b, PARAMS);
-  return { name: "blood", state, params, step: () => { e.b_cubes_step(a, floats, b, PARAMS); } };
+  return { name: "blood", state, params, step: () => { e.b_wall_step(a, floats, b, PARAMS); } };
 }

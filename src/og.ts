@@ -27,7 +27,7 @@ export function shareImage(slug: string): Uint8Array | null {
 <g transform="translate(72 68) scale(.62)">${p ? mark : ""}</g><g transform="translate(${p ? "760 135) scale(3.6" : "660 75) scale(4.8"})" >${p ? art.replaceAll("#fff", "#FAFAF7") : mark}</g>
 <text x="70" y="${p ? 330 : 300}" font-family="Inter" font-weight="700" font-size="${size * (p ? .92 : .9)}" letter-spacing="${-size * .045}" fill="#FAFAF7">${esc(name)}</text>
 ${wrap(text, 32, 3).map((l, i) => `<text x="72" y="${(p ? 402 : 372) + i * 50}" font-family="Inter" font-size="37" letter-spacing="-.6" fill="#FAFAF7" fill-opacity=".78">${esc(l)}</text>`).join("")}</svg>`;
-  const img = new Resvg(svg, { font: { fontFiles: [join(ROOT, "seed/Inter_700Bold.ttf"), join(ROOT, "seed/Inter_400Regular.ttf")], loadSystemFonts: false, defaultFontFamily: "Inter" } }).render();
+  const img = new Resvg(svg, { font: { fontFiles: [join(ROOT, "src/fonts/Inter_700Bold.ttf"), join(ROOT, "src/fonts/Inter_400Regular.ttf")], loadSystemFonts: false, defaultFontFamily: "Inter" } }).render();
   const out = new Uint8Array(jpeg.encode({ data: Buffer.from(img.pixels), width: img.width, height: img.height }, 88).data);
   if (cache.size > 200) cache.clear();
   cache.set(key, out); return out;

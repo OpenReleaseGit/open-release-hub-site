@@ -1,10 +1,10 @@
-/// Cube physics for the OpenRelease site. Compiled to WebAssembly with no host access.
+/// Wall physics for the OpenRelease site. Compiled to WebAssembly with no host access.
 Package {
-    name: "openrelease-cubes"
+    name: "openrelease-wall"
     src: "."
-    entry: "openrelease.cubes.step"
+    entry: "openrelease.wall.step"
     deps: []
     caps: []
     test_caps: []
-    ffi: Ffi { symbols: ["b_cubes_*"] }
+    ffi: Ffi { symbols: ["b_wall_*"] }
 }
