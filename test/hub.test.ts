@@ -7,11 +7,18 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 /* One fake internet: GitHub, OpenAI and a Mastodon server, all on this machine. */
 const { publicKey, privateKey } = await generateKeyPair("RS256");
 const jwk = { ...(await exportJWK(publicKey)), kid: "k1", alg: "RS256", use: "sig" };
-let repos: any[] = [], answer: any = {}, nonce = "", scope = "openid chatgpt.tokens.use.direct", posts: any[] = [], mentions: any[] = [], failNext: "" | "500" = "", refreshes = 0, lastAsk: any, tokenForm: any, badRefresh = false, feed = "";
+let issues: any[] = [], wrote: any[] = [], denied = false, repos: any[] = [], answer: any = {}, nonce = "", scope = "openid chatgpt.tokens.use.direct", posts: any[] = [], mentions: any[] = [], failNext: "" | "500" = "", refreshes = 0, lastAsk: any, tokenForm: any, badRefresh = false, feed = "";
 const fake: any = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req): Promise<Response> {
   const u = new URL(req.url), p = u.pathname;
-  if (p === "/users/OpenReleaseGit/repos") return Response.json(repos);
+  if (p === "/users/OpenReleaseGit/repos" || p === "/user/repos") return Response.json(repos);
   if (p.endsWith("/readme")) return new Response("# Hi\n[get](https://github.com/OpenReleaseGit/Alpha/releases/download/v1/Alpha.exe)\n<script>alert(1)</script><img src=x onerror=alert(1)>");
+  const im = /^\/repos\/OpenReleaseGit\/(\w+)\/issues(?:\/(\d+))?(\/comments)?$/.exec(p);
+  if (im) {
+    const mine = issues.filter(i => i.repo === im[1]), hit = mine.find(i => i.number === Number(im[2]));
+    if (req.method !== "GET") { if (denied) return Response.json({ message: "Resource not accessible by personal access token" }, { status: 403, headers: { "x-ratelimit-remaining": "4000" } }); const b = await req.json() as any; wrote.push([req.method, p, b, req.headers.get("authorization")]); if (im[3]) return Response.json({ id: 1 }, { status: 201 }); if (hit) { Object.assign(hit, b); return Response.json(hit); } const made = issue(900 + issues.length, im[1]!, b.title); issues.push(made); return Response.json(made, { status: 201 }); }
+    if (im[3]) return Response.json([{ user: { login: "bob" }, body: "me too <script>alert(2)</script>", created_at: "2026-01-02T00:00:00Z", author_association: "NONE" }]);
+    if (im[2]) return hit ? Response.json(hit) : new Response("gone", { status: 410 }); return Response.json(mine.filter(i => i.state === u.searchParams.get("state")));
+  }
   if (p.endsWith("/releases")) return Response.json([{ tag_name: "v1", name: "v1", body: "first", published_at: new Date().toISOString(), html_url: "https://github.com/x", assets: [] }, ...(repos[0]?.extra ? [{ tag_name: "v2", name: "v2", body: "second", published_at: new Date().toISOString(), html_url: "https://github.com/y", assets: [] }] : [])]);
   if (p === "/.well-known/jwks.json") return Response.json({ keys: [jwk] });
   if (p === "/api/accounts/oauth/token") {
@@ -40,6 +47,7 @@ const { oauth1, facets } = Object.assign({}, await import("../src/social/platfor
 afterAll(() => { fake.stop(true); });
 
 const repo = (id: number, name: string, o = {}) => ({ id, name, full_name: `OpenReleaseGit/${name}`, private: false, visibility: "public", fork: false, default_branch: "main", pushed_at: "2026-01-01T00:00:00Z", owner: { login: "OpenReleaseGit" }, ...o });
+const issue = (id: number, repo: string, title: string, o = {}) => ({ id, repo, number: id, title, body: "Hi <img src=x onerror=alert(1)>", labels: [], comments: 0, reactions: { "+1": 2 }, user: { login: "ann" }, author_association: "NONE", state: "open", state_reason: null, html_url: "https://github.com/x", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z", closed_at: null, ...o });
 let cookie = "", csrf = "";
 const get = (p: string, h = {}) => app.request(p, { headers: { cookie, ...h } });
 const post = (p: string, f: Record<string, string>, h: Record<string, string> = {}) => app.request(p, { method: "POST", headers: { cookie, "content-type": "application/x-www-form-urlencoded", ...h }, body: new URLSearchParams({ _csrf: csrf, ...f }) });
@@ -184,5 +192,23 @@ test("the admin address is made up on first run and nothing public gives it away
   const run = () => JSON.parse(Bun.spawnSync(["bun", "-e", code], { cwd: join(import.meta.dir, ".."), env: { ...process.env, DATA_DIR: dir, ADMIN_PATH: "", DEMO: "" } }).stdout.toString()), [a, ...r] = run();
   expect(a).toMatch(/^\/door-[a-f0-9]{12}$/); expect(r[0][0]).toBe(404); expect(r[1][0]).toBe(404); expect(r[2][0]).toBe(200); for (const q of r.slice(3)) expect(q).toEqual([200, false]); expect(run()[0]).toBe(a);
 });
+test("issues from every repo land in one private list and change on GitHub only when asked", async () => {
+  const at = (id: number) => one("SELECT * FROM issues WHERE id=?", id)!;
+  issues = [issue(501, "Alpha", "Crash on start"), issue(502, "Secret", "Please add dark mode", { labels: [{ name: "enhancement" }] }), issue(503, "Alpha", "Fix typo", { pull_request: {} }), issue(504, "Alpha", "Old one", { state: "closed" })];
+  setSecret("github_token", "tok"); run("DELETE FROM settings WHERE key LIKE 'issues_seen_%'"); await syncGitHub(); expect([501, 502, 503].map(i => at(i).kind)).toEqual(["bug", "feature", "pr"]); expect(at(504).state).toBe("closed");
+  const list = await (await get("/admin/issues")).text(); expect(list).toContain("Crash on start"); expect(list).toContain("Please add dark mode"); expect(await (await get("/admin/issues?view=feature")).text()).not.toContain("Crash on start"); expect(await (await get("/admin/issues?q=dark&sort=nope&repo=x")).text()).toContain("dark mode");
+  expect((await app.request("/admin/issues")).status).toBe(302); for (const p of ["/", "/projects", "/sitemap.xml", "/llms.txt"]) expect(await (await app.request(p)).text()).not.toContain("dark mode");
+  await post("/admin/issues/501/track", { kind: "question", priority: "1", stage: "doing", note: "mine" }); expect(wrote).toHaveLength(0); issues[0].title = "Crash on start 2"; await syncGitHub(); expect(at(501)).toMatchObject({ title: "Crash on start 2", kind: "question", priority: 1, stage: "doing", note: "mine" });
+  issues[0].comments = 1; await syncGitHub(); const page = await (await get("/admin/issues/501")).text(); expect(page).toContain("me too"); expect(page).not.toContain("<script>alert(2)"); expect(page).not.toContain("onerror");
+  await post("/admin/issues/501/reply", { text: "Thanks", do: "completed" }); expect(wrote.map(w => w.slice(0, 3))).toEqual([["POST", "/repos/OpenReleaseGit/Alpha/issues/501/comments", { body: "Thanks" }], ["PATCH", "/repos/OpenReleaseGit/Alpha/issues/501", { state: "closed", state_reason: "completed" }]]); expect(at(501).state).toBe("closed"); expect(wrote[0][3]).toBe("Bearer tok");
+  denied = true; const no = await post("/admin/issues/502/reply", { text: "keep these words" }); expect(no.status).toBe(400); const body = await no.text(); expect(body).toContain("Read and write"); expect(body).toContain("keep these words"); expect(at(502).state).toBe("open"); denied = false;
+  expect((await post("/admin/issues/bulk", { id: "502", what: "priority:2", from: "view=feature" })).headers.get("location")).toContain("view=feature"); expect(at(502).priority).toBe(2); expect((await post("/admin/issues/502/state", { how: "completed", _csrf: "nope" })).status).toBe(403);
+  const made = await post("/admin/issues/new", { repo: "1", title: "New thing", kind: "task", priority: "3", body: "", labels: "a, b" }); expect(made.headers.get("location")).toContain("ok="); expect(wrote.at(-1)[2]).toEqual({ title: "New thing", body: "", labels: ["a", "b"] });
+  issues = issues.filter(i => i.id !== 502); await syncGitHub(); expect(one("SELECT id FROM issues WHERE id=502")).toBeUndefined(); // deleted on GitHub
+  setSecret("github_hook", "hk"); const hook = JSON.stringify({ action: "opened", issue: issue(505, "Alpha", "From the hook"), repository: { full_name: "OpenReleaseGit/Alpha" } }), sig = "sha256=" + new Bun.CryptoHasher("sha256", "hk").update(hook).digest("hex");
+  expect((await app.request("/hooks/github", { method: "POST", body: hook, headers: { "x-hub-signature-256": sig, "x-github-event": "issues" } })).status).toBe(202); expect(at(505).title).toBe("From the hook");
+  setSecret("openai_key", "sk"); answer = { issues: [{ id: 505, kind: "bug", priority: 1 }, { id: 999, kind: "bug", priority: 1 }] }; await post("/admin/issues/sort", {}); expect(at(505)).toMatchObject({ priority: 1, kind: "bug" });
+  const n = wrote.length; answer = { summary: "They want X.", reply: "Which version?", kind: "bug", priority: 2, twins: [503, 4040] }; await post("/admin/issues/505/advise", {}); expect(JSON.parse(at(505).ai).twins).toEqual([503]); expect(at(505).priority).toBe(1); expect(wrote).toHaveLength(n); setSecret("openai_key", "");
+});
 test("webhook needs a valid signature", async () => { expect((await app.request("/hooks/github", { method: "POST", body: "{}", headers: { "x-hub-signature-256": "sha256=0" } })).status).toBe(401); });
-test("every admin page renders", async () => { for (const p of ["", "/projects", "/projects/1", "/projects/1/preview", "/projects/2/preview", "/posts", "/inbox", "/channels", "/seo", "/activity", "/settings", "/news"]) expect((await get(`/admin${p}`)).status).toBe(200); });
+test("every admin page renders", async () => { for (const p of ["", "/projects", "/projects/1", "/projects/1/preview", "/projects/2/preview", "/issues", "/issues/new", "/issues/503", "/posts", "/inbox", "/channels", "/seo", "/activity", "/settings", "/news"]) expect((await get(`/admin${p}`)).status).toBe(200); });

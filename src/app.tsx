@@ -18,6 +18,8 @@ import { AboutPage, ArticlePage, Home, LabPage, NewsPage, NotFound, ProjectPage,
 import * as art from "./art.ts";
 import { saveSocial } from "./social-links.ts";
 import * as news from "./news.ts";
+import * as I from "./issues.ts";
+import { IssueView, Issues, NewIssue } from "./views/issues.tsx";
 import * as V from "./views/admin.tsx";
 
 type Env = { Variables: { s: auth.Session; form: Record<string, any> } };
@@ -92,6 +94,8 @@ app.get("/art/:f", c => {
 app.post("/hooks/github", async c => {
   const body = await c.req.text(), sig = c.req.header("x-hub-signature-256") ?? "", key = getSecret("github_hook");
   if (!key || body.length > 5_000_000 || !same(sig, `sha256=${hmac(key, body)}`)) return c.text("Bad signature", 401);
+  let news: any; try { news = JSON.parse(body); } catch {}
+  if (I.fromHook(c.req.header("x-github-event") ?? "", news)) return c.text("ok", 202);
   setTimeout(() => syncGitHub("GitHub webhook").catch(() => {}), 1500);
   return c.text("ok", 202);
 });
@@ -204,6 +208,35 @@ app.post(`${ADMIN}/projects/:id`, act(proj, c => {
   run("UPDATE projects SET content=?, audience=?, rank=?, glyph=?, download_url=?, updated_at=? WHERE id=?", JSON.stringify(content), Object.hasOwn(AUDIENCES, s(c, "audience")) ? s(c, "audience") : "", Math.max(1, Number(s(c, "rank")) || 100), Object.hasOwn(GLYPHS, s(c, "glyph")) ? s(c, "glyph") : "", dl || null, now(), id(c));
   return "Saved.";
 }));
+
+/* Issues from every repo */
+app.get(`${ADMIN}/issues`, c => html(c, <Issues x={x(c)} f={I.filterFrom(k => c.req.query(k))} />));
+app.post(`${ADMIN}/issues/sync`, act(`${ADMIN}/issues`, async c => (await syncGitHub(who(c))) + "."));
+app.post(`${ADMIN}/issues/sort`, act(`${ADMIN}/issues`, async () => { const n = await I.sortNew(); return n ? `Sorted ${n}. Change any you disagree with.` : "Nothing to sort."; }));
+app.post(`${ADMIN}/issues/bulk`, async c => {
+  const q = new URLSearchParams(s(c, "from")); q.delete("ok"); q.delete("err"); const ids = [c.get("form").id ?? []].flat().map(Number).filter(Number.isInteger);
+  try { q.set("ok", await I.bulk(ids, s(c, "what"), who(c))); } catch (e) { q.set("err", errorText(e)); } return c.redirect(`${ADMIN}/issues?${q}`, 303);
+});
+app.get(`${ADMIN}/issues/new`, c => html(c, <NewIssue x={x(c)} repo={Number(c.req.query("repo")) || 0} />));
+app.post(`${ADMIN}/issues/new`, async c => {
+  const v = Object.fromEntries(["repo", "title", "body", "labels", "kind", "priority"].map(k => [k, s(c, k)])) as Record<string, string>;
+  try { const n = await I.create(Number(v.repo), { title: v.title!, body: v.body!, labels: v.labels!, kind: v.kind!, priority: Number(v.priority) || 0 }, who(c)); return back(c, `${ADMIN}/issues/${n}`, { ok: "Created on GitHub." }); }
+  catch (e) { return html(c, <NewIssue x={{ ...x(c), err: errorText(e) }} repo={Number(v.repo) || 0} v={v} />, 400); } // keep what was typed
+});
+const issuePage = async (c: Context<Env>, over: Partial<V.Ctx> = {}, draft?: string) => {
+  const i = I.issueById(id(c)); if (!i) return back(c, `${ADMIN}/issues`, { err: "That issue is no longer here." }); let talk: I.Comment[] = [], trouble: string | undefined;
+  try { talk = await I.thread(i); } catch (e) { trouble = errorText(e); } return html(c, <IssueView x={{ ...x(c), ...over }} i={i} talk={talk} trouble={trouble} draft={draft} />, over.err ? 400 : 200);
+};
+const issue = (c: Context<Env>) => `${ADMIN}/issues/${id(c)}`;
+app.get(`${ADMIN}/issues/:id{[0-9]+}`, c => issuePage(c));
+app.post(`${ADMIN}/issues/:id{[0-9]+}/reply`, async c => {
+  let sent = false; try { await I.comment(id(c), s(c, "text"), who(c)); sent = true; if (s(c, "do") === "completed") await I.setState(id(c), "completed", who(c)); return back(c, issue(c), { ok: "Reply posted." }); }
+  catch (e) { return sent ? back(c, issue(c), { err: `Your reply was posted, but the issue didn’t close. ${errorText(e)}` }) : issuePage(c, { err: errorText(e) }, s(c, "text")); }
+});
+app.post(`${ADMIN}/issues/:id{[0-9]+}/track`, act(issue, c => { I.track(id(c), { kind: s(c, "kind") || undefined, priority: Number(s(c, "priority")), stage: s(c, "stage"), note: s(c, "note") }); return "Saved."; }));
+app.post(`${ADMIN}/issues/:id{[0-9]+}/edit`, act(issue, async c => { await I.edit(id(c), { title: s(c, "title"), labels: s(c, "labels"), assignees: s(c, "assignees") }, who(c)); return "Saved to GitHub."; }));
+app.post(`${ADMIN}/issues/:id{[0-9]+}/state`, act(issue, async c => { const how = s(c, "how"); await I.setState(id(c), how, who(c)); return how === "open" ? "Reopened on GitHub." : "Closed on GitHub."; }));
+app.post(`${ADMIN}/issues/:id{[0-9]+}/advise`, act(issue, async c => { await I.advise(id(c)); return "ChatGPT has read it. The suggested reply is in the box, not posted."; }));
 
 app.get(`${ADMIN}/posts`, c => html(c, <V.Posts x={x(c)} />));
 const due = (v: string) => { if (!v) return null; const d = new Date(v); if (isNaN(+d)) throw new Error("That date isn’t valid."); return d.toISOString(); };

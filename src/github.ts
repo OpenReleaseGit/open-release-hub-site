@@ -1,23 +1,28 @@
 import { all, one, run, now, log, getSecret, setting, setSetting, errorText } from "./db.ts";
 import { GITHUB_OWNER } from "./config.ts";
+import { syncIssues } from "./issues.ts";
 import { bust } from "./cache.ts";
 
 const API = process.env.GITHUB_API ?? "https://api.github.com";
-async function gh(path: string, headers: Record<string, string> = {}) {
+export async function gh(path: string, headers: Record<string, string> = {}, init: { method?: string; body?: string } = {}) {
   const token = getSecret("github_token");
-  return fetch(API + path, { signal: AbortSignal.timeout(20_000), headers: { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "OpenReleaseHub",
+  return fetch(API + path, { ...init, signal: AbortSignal.timeout(20_000), headers: { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "OpenReleaseHub",
     ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers } });
 }
-async function must(res: Response, what: string) {
+export async function must(res: Response, what: string) {
   if (res.ok) return res;
   if (res.status === 401) throw new Error("GitHub rejected the token. Save a new one in Settings.");
+  if (res.status === 403 && Number(res.headers.get("x-ratelimit-remaining") ?? 0) > 0 && !res.headers.get("retry-after")) throw new Error(`The GitHub token isn’t allowed to read ${what}. Check its permissions in Settings.`);
   if (res.status === 403 || res.status === 429) throw new Error("GitHub's rate limit was reached. Add a token in Settings, or wait an hour.");
   throw new Error(`GitHub answered ${res.status} while loading ${what}.`);
 }
-async function pages(path: string, what: string) {
+export async function pages(path: string, what: string): Promise<any[]>;
+export async function pages(path: string, what: string, mayBeOff: true): Promise<any[] | null>;
+export async function pages(path: string, what: string, mayBeOff = false) {
   const out: any[] = [];
   for (let page = 1; page <= 20; page++) {
-    const batch = await (await must(await gh(`${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`), what)).json() as any[];
+    const res = await gh(`${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`); if (mayBeOff && (res.status === 404 || res.status === 410)) return null;
+    const batch = await (await must(res, what)).json() as any[];
     out.push(...batch);
     if (batch.length < 100) break;
   }
@@ -102,7 +107,8 @@ async function doSync(actor: string) {
       try {
         if (changed) await syncReadme(id, r.full_name);
         if (changed || one("SELECT approved FROM projects WHERE id=?", id)?.approved) await syncReleases(id, r.full_name);
-      } catch (e) { problems++; if (/rate limit|token/.test(errorText(e))) throw e; }
+        await syncIssues(id, r.full_name, r.open_issues_count);
+      } catch (e) { problems++; if (/rate limit|rejected the token/.test(errorText(e))) throw e; }
     }
     // Without a token a repo that vanished may simply be private now. Either way it must not be shown.
     for (const p of all("SELECT id,name,approved FROM projects WHERE missing=0")) if (!seen.has(p.id)) {

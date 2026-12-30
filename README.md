@@ -25,7 +25,7 @@ docker compose logs hub   # shows your admin address and setup code
 
 Point an HTTPS reverse proxy at port 4310, open the admin address from the log, then:
 
-1. **Settings, GitHub.** Add a fine-grained token with read access to Contents and Metadata. Private repos only load with a token.
+1. **Settings, GitHub.** Press "Create the token on GitHub". It needs read access to Metadata, Contents and Pull requests, and read and write access to Issues. Private repos only load with a token.
 2. **Projects.** Sync, upload images for each project, then approve what visitors may see. A new install shows nothing until you do.
 3. **Settings, ChatGPT.** Follow the steps there.
 4. **Settings, Social links.** Every one you fill in appears in the footer.
@@ -41,6 +41,16 @@ Nothing on the site links to it, and `/admin` answers "not found". The address i
 ## How publishing works
 
 A repo reaches the site only when it is public on GitHub **and** approved in the admin. Every page, feed, share image, download and AI reply reads through one rule, `LIVE` in `src/projects.ts`. If a repo goes private or disappears, the next sync withdraws its approval. Forks can't be published.
+
+## Issues and feature requests
+
+**Issues** in the admin lists every issue, feature request and pull request from all your repos, private ones included. Filter by repo, type, priority or stage, sort by votes, change several at once, open one to reply, label, assign or close it, or start a new one.
+
+- Titles, comments, labels and open or closed live on GitHub. Type, priority, stage and private notes live only here.
+- Nothing is sent to GitHub unless someone presses a button. ChatGPT can sort, sum up, spot duplicates and draft a reply, but it can't post.
+- No public page reads this list.
+- It refreshes with each GitHub sync. A webhook with the issues and issue comment events makes it instant.
+- The token decides how far the site can reach. Leave Administration off and it can't delete a repo or change its settings. Leave Contents on read and it can't change code.
 
 ## ChatGPT
 

@@ -45,6 +45,12 @@ CREATE TABLE feeds(id INTEGER PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL
 CREATE TABLE feed_items(url TEXT PRIMARY KEY, feed_id INTEGER NOT NULL REFERENCES feeds(id) ON DELETE CASCADE, title TEXT NOT NULL, excerpt TEXT NOT NULL DEFAULT '', published_at TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0);
 `, `
 ALTER TABLE projects ADD COLUMN art TEXT NOT NULL DEFAULT '[]';
+`, `
+CREATE TABLE issues(id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE, number INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'other', kind_by TEXT NOT NULL DEFAULT 'auto', author TEXT NOT NULL DEFAULT '', assoc TEXT NOT NULL DEFAULT 'NONE', labels TEXT NOT NULL DEFAULT '[]', assignees TEXT NOT NULL DEFAULT '[]',
+  comments INTEGER NOT NULL DEFAULT 0, votes INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'open', reason TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, closed_at TEXT,
+  priority INTEGER NOT NULL DEFAULT 0, stage TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', ai TEXT);
+CREATE INDEX issues_open ON issues(state, project_id);
 `];
 const at = (db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
 for (let i = at; i < migrations.length; i++) db.transaction(() => { db.exec(migrations[i]!); db.exec(`PRAGMA user_version=${i + 1}`); })();

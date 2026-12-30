@@ -16,6 +16,13 @@ document.querySelectorAll<HTMLElement>("[data-count]").forEach(t => {
   const out = document.getElementById(t.dataset.count!)!, max = Number(t.dataset.max), f = t as HTMLTextAreaElement;
   const see = () => { out.textContent = `${f.value.length} of ${max}`; out.classList.toggle("over", f.value.length > max); }; f.addEventListener("input", see); see();
 });
+document.documentElement.classList.add("js");
+document.querySelectorAll<HTMLFormElement>("form[data-auto]").forEach(f => f.addEventListener("change", () => f.requestSubmit()));
+const boxes = [...document.querySelectorAll<HTMLInputElement>(".grid input[name=id]")], every = document.querySelector<HTMLInputElement>("[data-all]"), bulk = document.querySelector<HTMLButtonElement>("[data-bulk]"), what = document.querySelector<HTMLSelectElement>("select[name=what]");
+if (every && bulk && what) {
+  const see = () => { const n = boxes.filter(b => b.checked).length; every.checked = n === boxes.length; every.indeterminate = n > 0 && n < boxes.length; bulk.disabled = !n || !what.value; document.querySelector("[data-picked]")!.textContent = n ? `${n} selected` : ""; if (what.value.startsWith("close:")) bulk.dataset.ask = `Close ${n} ${n === 1 ? "issue" : "issues"} on GitHub?`; else delete bulk.dataset.ask; };
+  every.addEventListener("change", () => { boxes.forEach(b => (b.checked = every.checked)); see(); }); boxes.forEach(b => b.addEventListener("change", see)); what.addEventListener("change", see); see();
+}
 const find = document.querySelector<HTMLInputElement>("[data-find]");
 find?.addEventListener("input", () => { const q = find.value.toLowerCase(); document.querySelectorAll<HTMLElement>("[data-row]").forEach(r => (r.hidden = !r.dataset.row!.includes(q))); });
 // Artwork is shrunk to a sensible size here before it's sent. That also drops camera details such as where a photo was taken.
