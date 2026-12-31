@@ -230,5 +230,16 @@ test("a repo changes on GitHub only as asked, and big changes need its name type
   expect((await post("/admin/issues/503/merge", { sha: "b".repeat(40), how: "squash" })).headers.get("location")).toContain("err="); await post("/admin/projects/1/settings", { description: "D", topics: "One two", on: "squash" }); expect(git.calls.at(-1)[2]).toEqual({ names: ["one", "two"] });
   expect((await app.request("/admin/projects/1/readme")).status).toBe(302); expect((await app.request("/admin/projects/1/readme", { method: "POST", headers: { cookie }, body: new FormData() })).status).toBe(403); git.on = false;
 });
+test("site and admin are one app: only a signed-in admin sees the way back", async () => {
+  const visit = async (h = {}) => { const r = await app.request("/about", { headers: h }); return [(await r.text()).split('href="/admin"').length - 1, r.headers.get("cache-control"), !!r.headers.get("etag")]; };
+  const before = await visit(); expect(before).toEqual([0, "public, max-age=0, must-revalidate", true]);
+  expect(await visit({ cookie })).toEqual([2, "private, no-store", false]); // the bar and the phone menu
+  expect(await visit()).toEqual(before); expect(await visit({ cookie: "hub=made-up" })).toEqual(before);
+});
+test("the site address is tidied, or refused with a reason", () => {
+  const start = (BASE_URL: string) => { const r = Bun.spawnSync(["bun", "-e", `console.log((await import("./src/config.ts")).BASE_URL)`], { cwd: join(import.meta.dir, ".."), env: { ...process.env, BASE_URL } }); return r.exitCode ? r.stderr.toString() : r.stdout.toString().trim(); };
+  expect(start("hub.example.com")).toBe("https://hub.example.com"); expect(start("https://Hub.example.com/")).toBe("https://hub.example.com"); expect(start("")).toBe("http://127.0.0.1:4310");
+  for (const bad of ["https://example.com/site", "ftp://example.com", "https://"]) expect(start(bad)).toContain("BASE_URL must be just the address");
+});
 test("webhook needs a valid signature", async () => { expect((await app.request("/hooks/github", { method: "POST", body: "{}", headers: { "x-hub-signature-256": "sha256=0" } })).status).toBe(401); });
 test("every admin page renders", async () => { for (const p of ["", "/projects", "/projects/1", "/projects/1/preview", "/projects/2/preview", "/projects/new", "/projects/1/readme", "/projects/1/files", "/projects/1/files/new", "/projects/1/releases", "/projects/1/settings", "/projects?show=live", "/issues", "/issues/new", "/issues/503", "/posts", "/inbox", "/channels", "/seo", "/activity", "/settings", "/news"]) expect((await get(`/admin${p}`)).status).toBe(200); });

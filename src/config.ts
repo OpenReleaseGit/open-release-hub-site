@@ -19,7 +19,12 @@ function secret(name: string, file: string): string {
 
 export const PORT = Number(env.PORT ?? 4310);
 export const HOST = env.HOST ?? "127.0.0.1";
-export const BASE_URL = (env.BASE_URL?.trim() || `http://127.0.0.1:${PORT}`).replace(/\/+$/, "");
+/** The address people visit. A bare domain means https; anything that isn't a plain address stops the start, with the reason in the log. */
+export const BASE_URL = (() => {
+  const v = env.BASE_URL?.trim() || `http://127.0.0.1:${PORT}`, u = URL.parse(/^[a-z]+:\/\//i.test(v) ? v : `https://${v}`);
+  if (!u || !/^https?:$/.test(u.protocol) || u.pathname !== "/" || u.search || u.hash || u.username) throw new Error(`BASE_URL must be just the address people visit, like https://your-domain.com. It is "${v}".`);
+  return u.origin;
+})();
 export const SECURE = BASE_URL.startsWith("https://");
 export const DEMO = env.DEMO === "1";
 export const GITHUB_OWNER = env.GITHUB_OWNER || "OpenReleaseGit";

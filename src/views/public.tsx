@@ -14,7 +14,7 @@ import { all, setting } from "../db.ts";
 import { liveNews, type Article } from "../news.ts";
 
 const css = readFileSync(join(ROOT, "client/site.css"), "utf8").replace(/\n\s*/g, "");
-const GH = `https://github.com/${GITHUB_OWNER}`;
+export const GH = `https://github.com/${GITHUB_OWNER}`;
 const day = (s?: string | null) => (s ? new Date(s).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }) : "");
 export const size = (n?: number) => (!n ? "" : n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n > 1e6 ? `${Math.round(n / 1e6)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
 export const glyphOf = (p: Project) => p.glyph || guessGlyph(`${p.name} ${p.description} ${p.tagline} ${p.topics.join(" ")}`);

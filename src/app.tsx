@@ -14,7 +14,7 @@ import { AUDIENCES, approve, byId, downloadsFor, isLive, live, liveBySlug, unpub
 import { platform } from "./social/platforms.ts";
 import { shareImage } from "./og.ts";
 import { GLYPHS } from "./glyphs.ts";
-import { AboutPage, ArticlePage, Home, LabPage, NewsPage, NotFound, ProjectPage, ProjectsPage, ReleasesPage, latestReleases } from "./views/public.tsx";
+import { AboutPage, ArticlePage, GH, Home, LabPage, NewsPage, NotFound, ProjectPage, ProjectsPage, ReleasesPage, latestReleases } from "./views/public.tsx";
 import * as art from "./art.ts";
 import { saveSocial } from "./social-links.ts";
 import * as news from "./news.ts";
@@ -43,7 +43,13 @@ function send(c: Context, p: Cached, age = "public, max-age=0, must-revalidate")
   return c.body(p.body as any, p.status as any, h);
 }
 const HTML = "text/html; charset=utf-8";
-const page = (path: string, make: () => any) => (c: Context) => { const hit = lookup(path); return send(c, hit ?? remember(path, "<!doctype html>" + String(make()), HTML)); };
+/** Site and admin are one app: a signed-in admin gets a way back in the menu. Only their own copy has it, and it is never stored. */
+const MENU_END = `<a href="${GH}">GitHub</a></nav>`;
+const page = (path: string, make: () => any) => (c: Context) => {
+  const p = lookup(path) ?? remember(path, "<!doctype html>" + String(make()), HTML);
+  if (!auth.session(c)) return send(c, p);
+  return c.body(new TextDecoder().decode(p.body).replaceAll(MENU_END, MENU_END.replace("</nav>", `<a href="${ADMIN}">Admin</a></nav>`)), 200, { "content-type": HTML, "cache-control": "private, no-store" });
+};
 const lost = (c: Context) => send(c, remember("404", "<!doctype html>" + String(<NotFound />), HTML, 404));
 app.get("/", page("/", () => <Home />));
 app.get("/projects", page("/projects", () => <ProjectsPage />));

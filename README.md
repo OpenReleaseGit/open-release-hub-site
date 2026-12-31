@@ -22,8 +22,8 @@ The preview fills itself with sample projects and news from `demo/` and sends no
    ```
    BASE_URL=https://your-domain.com
    ```
-4. Under **Domains**, add that domain for the service `hub` on port `4310`, with HTTPS on.
-5. Press **Deploy**, then open the logs. They show your private admin address and a setup code.
+4. Point the domain at your server with a DNS A record. Then, under **Domains** (newer versions: **Settings, Networking, Domains**), add it for the service `hub` on port `4310`, with HTTPS on and Let's Encrypt as the certificate.
+5. Press **Deploy**, then open the logs. If you add or change a domain later, deploy again to apply it. They show your private admin address and a setup code.
 
 Everything is kept in the `hub-data` volume, so new deploys don't touch it. Keys are made on first run and live there too: back up that one volume and you have it all. To stop brand kit changes from redeploying the site, set the watch path to `website/**`.
 
@@ -39,7 +39,7 @@ It needs a server that stays on, because it syncs, posts and answers by itself. 
 
 ## Where the admin is
 
-Nothing on the site links to it, and `/admin` answers "not found". The address is made up on first run (something like `/door-3f9a1c…`), kept in the data folder and printed in the log each time the server starts. Set `ADMIN_PATH` to choose your own. The address only hides the door. What locks it is your password, the limit on wrong tries, and a private token on every form.
+The site and the admin are one app on one address. Visitors see no link to the admin, and `/admin` answers "not found". The address is made up on first run (something like `/door-3f9a1c…`), kept in the data folder and printed in the log each time the server starts. Set `ADMIN_PATH` to choose your own. Once you sign in, the site's menu shows you, and only you, an Admin link. The address only hides the door. What locks it is your password, the limit on wrong tries, and a private token on every form.
 
 ## How publishing works
 
