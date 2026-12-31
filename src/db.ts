@@ -51,6 +51,8 @@ CREATE TABLE issues(id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENC
   comments INTEGER NOT NULL DEFAULT 0, votes INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'open', reason TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, closed_at TEXT,
   priority INTEGER NOT NULL DEFAULT 0, stage TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', ai TEXT);
 CREATE INDEX issues_open ON issues(state, project_id);
+`, `
+CREATE TABLE readme_drafts(project_id INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, body TEXT NOT NULL, saved_at TEXT NOT NULL);
 `];
 const at = (db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
 for (let i = at; i < migrations.length; i++) db.transaction(() => { db.exec(migrations[i]!); db.exec(`PRAGMA user_version=${i + 1}`); })();

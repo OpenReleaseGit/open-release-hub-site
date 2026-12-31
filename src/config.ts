@@ -19,10 +19,10 @@ function secret(name: string, file: string): string {
 
 export const PORT = Number(env.PORT ?? 4310);
 export const HOST = env.HOST ?? "127.0.0.1";
-export const BASE_URL = (env.BASE_URL ?? `http://127.0.0.1:${PORT}`).replace(/\/+$/, "");
+export const BASE_URL = (env.BASE_URL?.trim() || `http://127.0.0.1:${PORT}`).replace(/\/+$/, "");
 export const SECURE = BASE_URL.startsWith("https://");
 export const DEMO = env.DEMO === "1";
-export const GITHUB_OWNER = env.GITHUB_OWNER ?? "OpenReleaseGit";
+export const GITHUB_OWNER = env.GITHUB_OWNER || "OpenReleaseGit";
 export const APP_KEY = secret("APP_KEY", ".app-key");
 /** Needed once, to create the first admin account. Printed to the log until that account exists. */
 export const SETUP_TOKEN = secret("SETUP_TOKEN", ".setup-token");

@@ -20,6 +20,8 @@ import { saveSocial } from "./social-links.ts";
 import * as news from "./news.ts";
 import * as I from "./issues.ts";
 import { IssueView, Issues, NewIssue } from "./views/issues.tsx";
+import * as R from "./repo.ts";
+import { FilesPage, NewRepo, ReadmePage, ReleasesPage as RepoReleases, RepoSettings } from "./views/repos.tsx";
 import * as V from "./views/admin.tsx";
 
 type Env = { Variables: { s: auth.Session; form: Record<string, any> } };
@@ -183,8 +185,47 @@ const proj = (c: Context<Env>) => `${ADMIN}/projects/${id(c)}`;
 app.get(ADMIN, c => html(c, <V.Overview x={x(c)} />));
 app.post(`${ADMIN}/logout`, c => { auth.logout(c); return c.redirect(`${ADMIN}/login`, 303); });
 app.post(`${ADMIN}/autopilot`, act(ADMIN, c => { const on = setting("autopilot", "1") === "1"; setSetting("autopilot", on ? "0" : "1"); log(who(c), on ? "Paused automation" : "Resumed automation"); return on ? "Automation paused." : "Automation resumed."; }));
-app.get(`${ADMIN}/projects`, c => html(c, <V.Projects x={x(c)} />));
+app.get(`${ADMIN}/projects`, c => html(c, <V.Projects x={x(c)} show={c.req.query("show")} />));
 app.post(`${ADMIN}/sync`, act(`${ADMIN}/projects`, async c => (await syncGitHub(who(c))) + "."));
+/* New repo */
+app.get(`${ADMIN}/projects/new`, c => html(c, <NewRepo x={x(c)} />));
+app.post(`${ADMIN}/projects/new`, async c => {
+  const v = { name: s(c, "name"), description: s(c, "description"), see: s(c, "see") };
+  try { const n = await R.createRepo({ name: v.name, description: v.description, private: v.see !== "public" }, who(c)); return back(c, `${ADMIN}/projects/${n}/readme`, { ok: "Created on GitHub." }); } catch (e) { return html(c, <NewRepo x={{ ...x(c), err: errorText(e) }} v={v} />, 400); }
+});
+/* One repo: README, files, releases and settings. A page still opens, with the reason, when GitHub says no. */
+type RepoDo = (c: Context<Env>, p: ReturnType<typeof R.project>) => any;
+const repo = (fn: RepoDo) => async (c: Context<Env>) => { let p; try { p = R.project(id(c)); } catch (e) { return back(c, `${ADMIN}/projects`, { err: errorText(e) }); } return fn(c, p); };
+const tried = async <T,>(f: () => Promise<T>): Promise<[T | null, string | undefined]> => { try { return [await f(), undefined]; } catch (e) { return [null, errorText(e)]; } };
+const api = (fn: RepoDo) => async (c: Context<Env>) => { try { return c.json(await fn(c, R.project(id(c))) ?? {}); } catch (e) { return c.json({ err: errorText(e) }, e instanceof R.Clash ? 409 : 400); } };
+const payload = (c: Context<Env>) => JSON.parse(String(c.get("form").payload ?? "{}"));
+const RP = `${ADMIN}/projects/:id{[0-9]+}`;
+app.get(`${RP}/readme`, repo(async (c, p) => { const [doc, trouble] = await tried(() => R.readme(p)); return html(c, <ReadmePage x={x(c)} p={p} doc={doc} trouble={trouble} draft={R.draftOf(p.id)?.body ?? null} />); }));
+app.post(`${RP}/readme`, api((c, p) => { const v = payload(c); return R.publish(p, { text: String(v.text ?? ""), path: String(v.path ?? ""), base: String(v.base ?? ""), message: String(v.message ?? ""), pr: v.pr === true, force: v.force === true, files: (Array.isArray(v.files) ? v.files : []).map((f: any) => ({ path: String(f?.path), data: String(f?.data) })) }, who(c)); }));
+app.post(`${RP}/readme/draft`, api((c, p) => { const v = payload(c); if (!Array.isArray(v.blocks)) throw new Error("That draft is empty."); R.saveDraft(p.id, JSON.stringify(v)); }));
+app.post(`${RP}/readme/ai`, api(async (c, p) => { const v = payload(c); return { text: await R.rewrite(p, String(v.ask ?? ""), String(v.text ?? "")) }; }));
+app.get(`${RP}/readme/history`, api((c, p) => R.versions(p, c.req.query("path") || "README.md")));
+app.get(`${RP}/readme/version`, api((c, p) => { const ref = c.req.query("ref") ?? ""; if (!/^[a-f0-9]{40}$/.test(ref)) throw new Error("That version doesn’t exist."); return R.readme(p, ref); }));
+app.get(`${RP}/raw`, repo(async (c, p) => { const f = await R.image(p, c.req.query("path") ?? "").catch(() => null); return f ? c.body(f.body as any, 200, { "content-type": f.type, "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox" }) : lost(c); }));
+app.get(`${RP}/files`, repo(async (c, p) => { const path = c.req.query("path") ?? "", [r, trouble] = await tried(() => R.open(p, path)); return html(c, <FilesPage x={x(c)} p={p} path={path} trouble={trouble} {...(r ?? {})} />); }));
+app.get(`${RP}/files/new`, repo((c, p) => { const at = c.req.query("in"); return html(c, <FilesPage x={x(c)} p={p} path={at ? `${at}/` : ""} fresh />); }));
+app.post(`${RP}/files`, repo(async (c, p) => {
+  const v = { path: s(c, "path"), text: String(c.get("form").text ?? "").replace(/\r\n/g, "\n"), sha: s(c, "sha"), message: s(c, "message") };
+  try { await R.saveFile(p, v, who(c)); return c.redirect(`${ADMIN}/projects/${p.id}/files?${new URLSearchParams({ path: R.clean(v.path), ok: `Committed to ${p.branch}.` })}`, 303); }
+  catch (e) { return html(c, <FilesPage x={{ ...x(c), err: errorText(e) }} p={p} path={v.path} text={v.text} message={v.message} {...(v.sha ? { doc: { path: v.path, sha: v.sha, size: v.text.length, text: v.text } } : { fresh: true })} />, 400); }
+}));
+const tab = (t: string) => (c: Context<Env>) => `${proj(c)}/${t}`;
+app.post(`${RP}/files/delete`, act(tab("files"), async c => { await R.deleteFile(R.project(id(c)), s(c, "path"), s(c, "sha"), who(c)); return "Deleted. It’s still in the repo’s history."; }));
+const relPage = async (c: Context<Env>, p: ReturnType<typeof R.project>, err?: string, v?: Record<string, string>) => { const [list, trouble] = await tried(() => R.releases(p)); return html(c, <RepoReleases x={{ ...x(c), ...(err ? { err } : {}) }} p={p} list={list ?? []} trouble={trouble} v={v} />, err ? 400 : 200); };
+app.get(`${RP}/releases`, repo((c, p) => relPage(c, p)));
+app.post(`${RP}/releases`, repo(async (c, p) => { const v = Object.fromEntries(["id", "tag", "title", "notes", "pre", "auto", "do"].map(k => [k, s(c, k)])) as Record<string, string>; try { await R.saveRelease(p, { id: Number(v.id) || 0, tag: v.tag!, title: v.title!, notes: v.notes!, pre: v.pre === "1", auto: v.auto === "1", draft: v.do === "draft", branch: p.branch }, who(c)); return back(c, `${ADMIN}/projects/${p.id}/releases`, { ok: v.do === "draft" ? "Saved as a draft on GitHub." : "Saved on GitHub." }); } catch (e) { return relPage(c, p, errorText(e), v); } }));
+app.post(`${RP}/releases/:rel{[0-9]+}/delete`, act(tab("releases"), async c => { await R.deleteRelease(R.project(id(c)), Number(c.req.param("rel")), who(c)); return "Release deleted."; }));
+app.get(`${RP}/settings`, repo(async (c, p) => { const [i, trouble] = await tried(() => R.info(p)); return html(c, <RepoSettings x={x(c)} p={p} i={i} trouble={trouble} />); }));
+app.post(`${RP}/settings`, act(tab("settings"), async c => { await R.saveInfo(R.project(id(c)), { description: s(c, "description"), homepage: s(c, "homepage"), topics: s(c, "topics"), branch: s(c, "branch"), on: [c.get("form").on ?? []].flat().map(String) }, who(c)); return "Saved to GitHub."; }));
+app.post(`${RP}/rename`, act(tab("settings"), async c => { await R.rename(R.project(id(c)), s(c, "to"), s(c, "confirm"), who(c)); return "Renamed."; }));
+app.post(`${RP}/visibility`, act(tab("settings"), async c => { const to = s(c, "to"); if (!["public", "private"].includes(to)) throw new Error("Choose public or private."); await R.setVisibility(R.project(id(c)), to, s(c, "confirm"), who(c)); return `It’s ${to} now.`; }));
+app.post(`${RP}/archive`, act(tab("settings"), async c => { const on = s(c, "on") === "1"; await R.setArchived(R.project(id(c)), on, s(c, "confirm"), who(c)); return on ? "Archived." : "It’s active again."; }));
+
 app.get(`${ADMIN}/projects/:id`, c => { const p = byId(id(c)); return p ? html(c, <V.ProjectEdit x={x(c)} p={p} />) : back(c, `${ADMIN}/projects`, { err: "That project no longer exists." }); });
 app.get(`${ADMIN}/projects/:id/preview`, c => { const p = byId(id(c)); return p ? html(c, <ProjectPage p={p} />) : back(c, `${ADMIN}/projects`); });
 app.post(`${ADMIN}/projects/:id/approve`, act(proj, c => { approve(id(c), who(c)); return "It’s live."; }));
@@ -225,7 +266,7 @@ app.post(`${ADMIN}/issues/new`, async c => {
 });
 const issuePage = async (c: Context<Env>, over: Partial<V.Ctx> = {}, draft?: string) => {
   const i = I.issueById(id(c)); if (!i) return back(c, `${ADMIN}/issues`, { err: "That issue is no longer here." }); let talk: I.Comment[] = [], trouble: string | undefined;
-  try { talk = await I.thread(i); } catch (e) { trouble = errorText(e); } return html(c, <IssueView x={{ ...x(c), ...over }} i={i} talk={talk} trouble={trouble} draft={draft} />, over.err ? 400 : 200);
+  try { talk = await I.thread(i); } catch (e) { trouble = errorText(e); } return html(c, <IssueView x={{ ...x(c), ...over }} i={i} talk={talk} trouble={trouble} draft={draft} pr={await R.pull(i.id).catch(() => null)} />, over.err ? 400 : 200);
 };
 const issue = (c: Context<Env>) => `${ADMIN}/issues/${id(c)}`;
 app.get(`${ADMIN}/issues/:id{[0-9]+}`, c => issuePage(c));
@@ -236,6 +277,7 @@ app.post(`${ADMIN}/issues/:id{[0-9]+}/reply`, async c => {
 app.post(`${ADMIN}/issues/:id{[0-9]+}/track`, act(issue, c => { I.track(id(c), { kind: s(c, "kind") || undefined, priority: Number(s(c, "priority")), stage: s(c, "stage"), note: s(c, "note") }); return "Saved."; }));
 app.post(`${ADMIN}/issues/:id{[0-9]+}/edit`, act(issue, async c => { await I.edit(id(c), { title: s(c, "title"), labels: s(c, "labels"), assignees: s(c, "assignees") }, who(c)); return "Saved to GitHub."; }));
 app.post(`${ADMIN}/issues/:id{[0-9]+}/state`, act(issue, async c => { const how = s(c, "how"); await I.setState(id(c), how, who(c)); return how === "open" ? "Reopened on GitHub." : "Closed on GitHub."; }));
+app.post(`${ADMIN}/issues/:id{[0-9]+}/merge`, act(issue, async c => { await R.merge(id(c), s(c, "sha"), s(c, "how"), who(c)); return "Merged."; }));
 app.post(`${ADMIN}/issues/:id{[0-9]+}/advise`, act(issue, async c => { await I.advise(id(c)); return "ChatGPT has read it. The suggested reply is in the box, not posted."; }));
 
 app.get(`${ADMIN}/posts`, c => html(c, <V.Posts x={x(c)} />));

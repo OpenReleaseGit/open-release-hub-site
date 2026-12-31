@@ -13,26 +13,29 @@ Open http://127.0.0.1:4310 for the site and http://127.0.0.1:4310/admin for the 
 
 The preview fills itself with sample projects and news from `demo/` and sends nothing. The real site never reads that folder: its projects come only from GitHub and your approval, and its news from the feeds you choose.
 
-## Put it online
+## Put it online with Dokploy
 
-It needs a server that stays on, because it syncs, posts and answers by itself. GitHub Pages can't run it.
+1. In Dokploy, make a project and add a **Compose** service.
+2. Choose this GitHub repo and the `main` branch. Set the compose path to `./website/compose.yml`.
+3. Under **Environment**, add one line with your address:
 
-```bash
-cp .env.example .env      # set BASE_URL and APP_KEY
-docker compose up -d --build
-docker compose logs hub   # shows your admin address and setup code
-```
+   ```
+   BASE_URL=https://your-domain.com
+   ```
+4. Under **Domains**, add that domain for the service `hub` on port `4310`, with HTTPS on.
+5. Press **Deploy**, then open the logs. They show your private admin address and a setup code.
 
-Point an HTTPS reverse proxy at port 4310, open the admin address from the log, then:
+Everything is kept in the `hub-data` volume, so new deploys don't touch it. Keys are made on first run and live there too: back up that one volume and you have it all. To stop brand kit changes from redeploying the site, set the watch path to `website/**`.
 
-1. **Settings, GitHub.** Press "Create the token on GitHub". It needs read access to Metadata, Contents and Pull requests, and read and write access to Issues. Private repos only load with a token.
-2. **Projects.** Sync, upload images for each project, then approve what visitors may see. A new install shows nothing until you do.
-3. **Settings, ChatGPT.** Follow the steps there.
-4. **Settings, Social links.** Every one you fill in appears in the footer.
-5. **Channels.** Connect accounts. Each starts by suggesting replies and waiting for you.
-6. **Search.** Add your Google and Bing codes, then submit `/sitemap.xml`.
+It needs a server that stays on, because it syncs, posts and answers by itself. GitHub Pages can't run it. Without Dokploy, run `docker compose up -d --build` in this folder and point an HTTPS proxy at port 4310 of the container.
 
-Back up the `hub-data` volume and `APP_KEY` together. One is no use without the other.
+## First ten minutes
+
+1. **Settings, General, GitHub.** Press "Create the token on GitHub", choose all repositories, paste the token back.
+2. **Repos.** Sync, then approve what visitors may see. A new install shows nothing until you do.
+3. **Settings, General.** Connect ChatGPT and fill in your social links.
+4. **Social, Accounts.** Connect accounts. Each starts by suggesting replies and waiting for you.
+5. **Settings, Search engines.** Add your Google and Bing codes, then submit `/sitemap.xml`.
 
 ## Where the admin is
 
@@ -50,7 +53,21 @@ A repo reaches the site only when it is public on GitHub **and** approved in the
 - Nothing is sent to GitHub unless someone presses a button. ChatGPT can sort, sum up, spot duplicates and draft a reply, but it can't post.
 - No public page reads this list.
 - It refreshes with each GitHub sync. A webhook with the issues and issue comment events makes it instant.
-- The token decides how far the site can reach. Leave Administration off and it can't delete a repo or change its settings. Leave Contents on read and it can't change code.
+
+## Your repos from the admin
+
+Open a repo to edit its README, files, releases, site page and settings, or make a new repo. Pull requests can be merged from Issues. Renaming, archiving or changing who can see a repo asks you to type its name. There is no delete button on purpose.
+
+The token decides how far this can reach, and GitHub enforces it. Leave Administration off and the settings can't be changed. Leave Contents on read and no file can be.
+
+## README designer
+
+Text you wrote stays exactly as written. Designed parts (header, buttons, feature grid and so on) keep their settings in a comment that GitHub doesn't show, so they open for editing again. If someone edits one by hand on GitHub, their version wins and it becomes plain text.
+
+Headers are animated SVGs with the typeface inside them. They come in light and dark, and hold still for people who ask for less motion. Publishing puts the README and its pictures in one commit, or in a pull request. If the README changed on GitHub meanwhile, nothing is overwritten unless you say so. Pictures go in `.github/readme/`.
+
+- `client/readme/art.ts` draws the pictures, `model.ts` turns parts into Markdown and back, `client/readme.ts` is the editor.
+- Badges come from shields.io, contributors from contrib.rocks and the star chart from star-history.com.
 
 ## ChatGPT
 
