@@ -52,12 +52,13 @@ A repo reaches the site only when it is public on GitHub **and** approved in the
 
 ## Issues and feature requests
 
-**Issues** in the admin lists every issue, feature request and pull request from all your repos, private ones included. Issues and pull requests have their own tabs. Issues are grouped by what they need: an answer from you first, then in progress, not sorted, planned and waiting. Search, filter by repo or type, sort by priority or votes, tick several to change them at once, open one to reply, label, assign or close it, or start a new one.
+**Issues** in the admin starts with an overview of every repo with something open: what needs you, problems, feature requests, pull requests, discussions and other issues. Press a number to see just those. Below it is one list of everything, private repos included, with what needs you first. Search, filter and sort it, tick several to change them at once, open one to reply, label, assign or close it, or start a new one.
 
 - Titles, comments, labels and open or closed live on GitHub. Type, priority, stage and private notes live only here.
 - Nothing is sent to GitHub unless someone presses a button. ChatGPT can sort, sum up, spot duplicates and draft a reply, but it can't post.
 - No public page reads this list.
-- It refreshes with each GitHub sync. A webhook with the issues and issue comment events makes it instant.
+- It refreshes with each GitHub sync. A webhook with the issues, issue comment and discussion events makes it instant.
+- Discussions need a token with the Discussions permission, set to Read-only. They open on GitHub.
 
 ## Your repos from the admin
 

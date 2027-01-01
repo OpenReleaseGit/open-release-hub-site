@@ -9,6 +9,7 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 const { publicKey, privateKey } = await generateKeyPair("RS256");
 const jwk = { ...(await exportJWK(publicKey)), kid: "k1", alg: "RS256", use: "sig" };
 const git = { on: false, sha: "s1", calls: [] as any[] }; let issues: any[] = [], wrote: any[] = [], denied = false, repos: any[] = [], answer: any = {}, nonce = "", scope = "openid chatgpt.tokens.use.direct", posts: any[] = [], mentions: any[] = [], failNext: "" | "500" = "", refreshes = 0, lastAsk: any, tokenForm: any, badRefresh = false, feed = "";
+let talks: any[] | null = [], talkAsks: any[] = [];
 const fake: any = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req): Promise<Response> {
   const u = new URL(req.url), p = u.pathname;
   if (p === "/users/OpenReleaseGit/repos" || p === "/user/repos") return Response.json(repos);
@@ -37,6 +38,7 @@ const fake: any = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req): 
     const id_token: string = await new SignJWT({ nonce, email: "a@b.co" }).setProtectedHeader({ alg: "RS256", kid: "k1" }).setIssuer(`http://127.0.0.1:${fake.port}`).setAudience("oaiapp_1").setSubject("user-1").setExpirationTime("1h").sign(privateKey);
     return Response.json({ access_token: "at1", refresh_token: "rt1", id_token, scope, expires_in: 3600 });
   }
+  if (p === "/graphql") { const v = (await req.json() as any).variables; talkAsks.push(v); return Response.json(talks ? { data: { repository: { discussions: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: talks } } } } : { data: { repository: { discussions: null } }, errors: [{ type: "FORBIDDEN", message: "Resource not accessible by personal access token" }] }); }
   if (p === "/feed") return new Response(feed);
   if (p === "/v1/models") return Response.json({ models: [{ slug: "hidden", visibility: "hide" }, { slug: "gpt-x", visibility: "list", display_name: "X" }] });
   if (p === "/v1/responses") { lastAsk = { body: await req.json(), auth: req.headers.get("authorization") }; return new Response(`event: a\ndata: ${JSON.stringify({ type: "response.output_text.delta", delta: JSON.stringify(answer) })}\n\nevent: b\ndata: {"type":"response.completed"}\n\n`); }
@@ -217,14 +219,25 @@ test("the admin address is made up on first run and nothing public gives it away
   const run = () => JSON.parse(Bun.spawnSync(["bun", "-e", code], { cwd: join(import.meta.dir, ".."), env: { ...process.env, DATA_DIR: dir, ADMIN_PATH: "", DEMO: "" } }).stdout.toString()), [a, ...r] = run();
   expect(a).toMatch(/^\/door-[a-f0-9]{12}$/); expect(r[0][0]).toBe(404); expect(r[1][0]).toBe(404); expect(r[2][0]).toBe(process.env.DATABASE_URL ? 302 : 200); for (const q of r.slice(3)) expect(q).toEqual([200, false]); expect(run()[0]).toBe(a);
 });
+test("discussions join the list, and go again when they're gone", async () => {
+  const had = issues, flag = (on: boolean) => { repos = repos.map(r => (r.name === "Alpha" ? { ...r, has_discussions: on } : r)); }, talk = (n: number, title: string, o = {}) => ({ databaseId: n, number: n, title, body: "", url: `https://github.com/d/${n}`, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", closed: false, closedAt: null, isAnswered: null, upvoteCount: 1, authorAssociation: "NONE", author: null, category: { name: "Ideas" }, labels: { nodes: [] }, comments: { totalCount: 0 }, ...o });
+  await setSecret("github_token", "tok"); flag(true); talks = [talk(41, "Show your setup"), talk(42, "Solved one", { isAnswered: true, comments: { totalCount: 2 } }), talk(43, "Done", { closed: true })]; talkAsks = []; await syncGitHub(); expect(talkAsks).toEqual([{ owner: "OpenReleaseGit", name: "Alpha", after: null }]);
+  const page = await (await get("/admin/issues?view=discussion")).text(); expect(page).toContain('href="https://github.com/d/41"'); expect(page).toContain("Answered"); expect(page).toContain('aria-label="Discussions, Alpha: 2"'); expect((await one("SELECT votes,author,state FROM issues WHERE id=-41"))).toMatchObject({ votes: 0, author: "ghost", state: "open" });
+  expect(decodeURIComponent((await post("/admin/issues/bulk", { id: "-41", what: "close:completed", from: "" })).headers.get("location")!)).toContain("only+be+closed+on+GitHub"); await post("/admin/issues/bulk", { id: "-41", what: "stage:planned", from: "" }); expect((await one("SELECT stage FROM issues WHERE id=-41"))!.stage).toBe("planned");
+  talks = null; await syncGitHub(); expect(await (await get("/admin/issues")).text()).toContain("Discussions permission"); expect(await one("SELECT id FROM issues WHERE id=-41")).toBeDefined(); // a refusal is not an empty list
+  talks = [talk(42, "Solved one")]; await syncGitHub(); expect(await one("SELECT id FROM issues WHERE id=-41")).toBeUndefined(); expect(await (await get("/admin/issues")).text()).not.toContain("Discussions permission");
+  flag(false); await syncGitHub(); expect(await all("SELECT id FROM issues WHERE kind='discussion'")).toHaveLength(0); talks = []; issues = had;
+});
 test("issues from every repo land in one private list and change on GitHub only when asked", async () => {
   const at = async (id: number) => (await one("SELECT * FROM issues WHERE id=?", id))!;
   issues = [issue(501, "Alpha", "Crash on start"), issue(502, "Secret", "Please add dark mode", { labels: [{ name: "enhancement" }] }), issue(503, "Alpha", "Fix typo", { pull_request: {} }), issue(504, "Alpha", "Old one", { state: "closed" })];
   await setSecret("github_token", "tok"); for (const p of await all("SELECT id FROM projects")) await setSetting(`issues_seen_${p.id}`, ""); await syncGitHub(); expect(await Promise.all([501, 502, 503].map(async i => (await at(i)).kind))).toEqual(["bug", "feature", "pr"]); expect((await at(504)).state).toBe("closed");
   const list = await (await get("/admin/issues")).text(); expect(list).toContain("Crash on start"); expect(list).toContain("Please add dark mode"); expect(await (await get("/admin/issues?view=feature")).text()).not.toContain("Crash on start"); expect(await (await get("/admin/issues?q=dark&sort=nope&repo=x")).text()).toContain("dark mode");
-  // Pull requests have their own tab, and an issue nobody answered comes first until someone does.
-  expect(list).not.toContain("Fix typo"); expect(list).toContain("Needs your answer"); expect(list).not.toContain("In progress <"); expect(await (await get("/admin/issues?view=pr")).text()).toContain("Fix typo"); expect(await (await get("/admin/issues?view=closed")).text()).toContain("Old one"); expect(await (await get("/admin/issues?view=repos")).text()).toContain("Last activity"); expect(await (await get("/admin/issues?kind=bug")).text()).not.toContain("dark mode");
-  await run("UPDATE issues SET comments=1, stage='doing' WHERE id=501"); const moved = await (await get("/admin/issues")).text(); expect(moved.indexOf("In progress <")).toBeGreaterThan(moved.indexOf("Please add dark mode")); expect(moved.indexOf("Crash on start")).toBeGreaterThan(moved.indexOf("In progress <")); await run("UPDATE issues SET comments=0, stage='' WHERE id=501");
+  // The overview counts each kind per repo, and its numbers open just those rows. What needs you comes first in the list.
+  const rows = (html: string) => [...html.slice(html.indexOf('class="issues"')).matchAll(/<td class="what"><a [^>]*>([^<]*)/g)].map(m => m[1]), titles = async (q: string) => rows(await (await get(`/admin/issues?${q}`)).text());
+  expect(rows(list).sort()).toEqual(["Crash on start", "Fix typo", "Please add dark mode"]); expect(list).toContain("<b>3 of 3</b>"); expect(list).toContain('aria-label="Problems, Alpha: 1"'); expect(list).toContain('aria-label="Pull requests, all repos: 1"');
+  expect(await titles("view=pr")).toEqual(["Fix typo"]); expect(await titles("view=closed")).toEqual(["Old one"]); expect(await titles("view=bug")).toEqual(["Crash on start"]); expect(await titles("view=cold")).toHaveLength(3);
+  await run("UPDATE issues SET comments=1, stage='doing' WHERE id=501"); expect((await titles("")).at(-1)).toBe("Crash on start"); expect(await titles("view=you")).not.toContain("Crash on start"); await run("UPDATE issues SET comments=0, stage='' WHERE id=501");
   expect((await app.request("/admin/issues")).status).toBe(302); for (const p of ["/", "/projects", "/sitemap.xml", "/llms.txt"]) expect(await (await app.request(p)).text()).not.toContain("dark mode");
   await post("/admin/issues/501/track", { kind: "question", priority: "1", stage: "doing", note: "mine" }); expect(wrote).toHaveLength(0); issues[0].title = "Crash on start 2"; await syncGitHub(); expect((await at(501))).toMatchObject({ title: "Crash on start 2", kind: "question", priority: 1, stage: "doing", note: "mine" });
   issues[0].comments = 1; await syncGitHub(); const page = await (await get("/admin/issues/501")).text(); expect(page).toContain("me too"); expect(page).not.toContain("<script>alert(2)"); expect(page).not.toContain("onerror");

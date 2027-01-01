@@ -24,9 +24,10 @@ document.querySelectorAll<HTMLFormElement>("form[data-auto]").forEach(f => f.add
 const boxes = [...document.querySelectorAll<HTMLInputElement>(".issues input[name=id]")], every = document.querySelector<HTMLInputElement>("[data-all]"), bulk = document.querySelector<HTMLButtonElement>("[data-bulk]"), what = document.querySelector<HTMLSelectElement>("select[name=what]");
 if (every && bulk && what) {
   const bar = bulk.closest<HTMLElement>(".bulk")!;
-  const see = () => { const n = boxes.filter(b => b.checked).length; every.checked = n === boxes.length; every.indeterminate = n > 0 && n < boxes.length; bulk.disabled = !n || !what.value; document.querySelector("[data-picked]")!.textContent = `${n} selected`; bar.classList.toggle("on", n > 0); if (what.value.startsWith("close:")) bulk.dataset.ask = `Close ${n} ${document.querySelector(".issues.pr") ? (n === 1 ? "pull request" : "pull requests") : n === 1 ? "issue" : "issues"} on GitHub?`; else delete bulk.dataset.ask; };
+  const see = () => { const n = boxes.filter(b => b.checked).length; every.checked = n === boxes.length; every.indeterminate = n > 0 && n < boxes.length; bulk.disabled = !n || !what.value; document.querySelector("[data-picked]")!.textContent = `${n} selected`; bar.classList.toggle("on", n > 0); if (what.value.startsWith("close:")) bulk.dataset.ask = `Close ${n} on GitHub?`; else delete bulk.dataset.ask; };
   every.addEventListener("change", () => { boxes.forEach(b => (b.checked = every.checked)); see(); }); boxes.forEach(b => b.addEventListener("change", see)); what.addEventListener("change", see); see();
 }
+document.querySelector<HTMLButtonElement>("[data-more]")?.addEventListener("click", e => { const t = (e.currentTarget as HTMLElement).closest("table")!; t.classList.add("all"); t.tFoot!.remove(); });
 const find = document.querySelector<HTMLInputElement>("[data-find]");
 find?.addEventListener("input", () => { const q = find.value.toLowerCase(); document.querySelectorAll<HTMLElement>("[data-row]").forEach(r => (r.hidden = !r.dataset.row!.includes(q))); });
 // Artwork is shrunk to a sensible size here before it's sent. That also drops camera details such as where a photo was taken.
