@@ -2,6 +2,7 @@ import { all, errorText, getSecret, log, now, one, run, setSetting, setting, typ
 import { DEMO, GITHUB_OWNER } from "./config.ts";
 import { gh, must, pages } from "./github.ts";
 import { askJson } from "./chatgpt.ts";
+import { voiceFor } from "./jobs.ts";
 import { byId, type Project } from "./projects.ts";
 
 /**
@@ -169,7 +170,7 @@ const WANT = `kind is one of bug, feature, question, task, other. priority is 1 
 export const unsorted = async () => (await one<{ n: number }>(`SELECT count(*) n ${FROM} AND i.state='open' AND i.kind NOT IN ('pr','discussion') AND i.priority=0`))!.n;
 export async function sortNew(): Promise<number> {
   const list = (await all(`SELECT ${COLS} ${FROM} AND i.state='open' AND i.kind NOT IN ('pr','discussion') AND i.priority=0 ORDER BY i.updated_at DESC LIMIT 25`)).map(hydrate); if (!list.length) return 0;
-  const out = await askJson<any>(`You sort GitHub issues for ${GITHUB_OWNER}. ${WANT}\n${RULE}\nFields: issues (array of {id, kind, priority}), one for every id given.`, list.map(i => `<data id="${i.id}">\n${i.name}: ${tidy(i.title)}\nLabels: ${tidy(i.labels.join(", "))}\n${tidy(i.body).slice(0, 900)}\n</data>`).join("\n")); let n = 0;
+  const out = await askJson<any>(`You sort GitHub issues for ${GITHUB_OWNER}. ${WANT}\n${RULE}\nFields: issues (array of {id, kind, priority}), one for every id given.`, list.map(i => `<data id="${i.id}">\n${i.name}: ${tidy(i.title)}\nLabels: ${tidy(i.labels.join(", "))}\n${tidy(i.body).slice(0, 900)}\n</data>`).join("\n"), "issues"); let n = 0;
   for (const r of Array.isArray(out.issues) ? out.issues : []) { const i = list.find(x => x.id === Number(r?.id)); if (!i || ![1, 2, 3, 4].includes(Number(r.priority))) continue; await track(i.id, { priority: Number(r.priority), ...(i.kind_by === "you" ? {} : { kind: String(r.kind) }) }, "ai"); n++; }
   return n;
 }
@@ -177,8 +178,8 @@ export async function advise(id: number) {
   const i = await need(id), p = (await byId(i.project_id)) as Project, talk = await thread(i).catch(() => []), others = await all("SELECT number,title,state FROM issues WHERE project_id=? AND id<>? AND id>0 ORDER BY updated_at DESC LIMIT 80", i.project_id, id);
   const v = await askJson<any>(`You help the maintainer of ${p.title} handle one GitHub issue. ${WANT}
 Fields: summary (1 to 3 plain sentences: what they want, and what is still missing to act on it), kind, priority, twins (numbers of listed issues that ask for the same thing, usually none), reply (a short, friendly GitHub comment for the maintainer to edit).
-The reply uses only what the README or the issue says. It never promises a date, a fix or a feature, never asks for passwords or keys, and asks for a version, steps or a log when a bug report lacks them.\n${RULE}`,
-    `<data>\nREADME:\n${tidy(p.readme).slice(0, 9000)}\n</data>\n<data>\nIssue #${i.number}: ${tidy(i.title)}\nLabels: ${tidy(i.labels.join(", "))}\n${tidy(i.body).slice(0, 9000)}\n${talk.slice(-12).map(c => `\nComment by ${tidy(c.author)}: ${tidy(c.body).slice(0, 1500)}`).join("")}\n</data>\n<data>\nOther issues:\n${others.map(o => `#${o.number} (${o.state}) ${tidy(o.title)}`).join("\n")}\n</data>`);
+The reply uses only what the README or the issue says. It never promises a date, a fix or a feature, never asks for passwords or keys, and asks for a version, steps or a log when a bug report lacks them. Voice of the reply: ${voiceFor("issues")}\n${RULE}`,
+    `<data>\nREADME:\n${tidy(p.readme).slice(0, 9000)}\n</data>\n<data>\nIssue #${i.number}: ${tidy(i.title)}\nLabels: ${tidy(i.labels.join(", "))}\n${tidy(i.body).slice(0, 9000)}\n${talk.slice(-12).map(c => `\nComment by ${tidy(c.author)}: ${tidy(c.body).slice(0, 1500)}`).join("")}\n</data>\n<data>\nOther issues:\n${others.map(o => `#${o.number} (${o.state}) ${tidy(o.title)}`).join("\n")}\n</data>`, "issues");
   const real = new Set(others.map(o => o.number)), ai: Advice = { summary: String(v.summary ?? "").slice(0, 900), reply: String(v.reply ?? "").slice(0, 4000), twins: (Array.isArray(v.twins) ? v.twins : []).map(Number).filter((n: number) => real.has(n)).slice(0, 5) };
   await run("UPDATE issues SET ai=? WHERE id=?", JSON.stringify(ai), id); await track(id, { ...(i.kind_by === "you" ? {} : { kind: String(v.kind) }), ...(i.priority ? {} : { priority: Number(v.priority) }) }, "ai");
 }

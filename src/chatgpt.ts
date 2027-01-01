@@ -9,6 +9,7 @@
  */
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { createHash } from "node:crypto";
+import { modelName, ownModel, type Job } from "./jobs.ts";
 import { getSecret, setSecret, setting, setSetting, log } from "./db.ts";
 import { token } from "./crypto.ts";
 import { BASE_URL, OPENAI_CLIENT_ID, OPENAI_CLIENT_SECRET, PORT } from "./config.ts";
@@ -124,8 +125,8 @@ export async function listModels(): Promise<{ slug: string; name: string }[]> {
   if (d.models) return d.models.filter((m: any) => m.visibility === "list").map((m: any) => ({ slug: m.slug, name: m.display_name ?? m.slug }));
   return (d.data ?? []).filter((m: any) => /^gpt-/.test(m.id) && !/audio|image|realtime|transcribe|tts|search/.test(m.id)).map((m: any) => ({ slug: m.id, name: m.id }));
 }
-async function model() {
-  const chosen = setting("model");
+async function model(job?: Job) {
+  const chosen = (job && ownModel(job)) || modelName(setting("model"));
   if (chosen) return chosen;
   const first = (await listModels())[0]?.slug;
   if (!first) throw new Error("Your ChatGPT account offers no models here. Pick one in Settings.");
@@ -139,10 +140,10 @@ const PLAN_ERRORS: Record<string, string> = {
   subscription_sharing_user_not_eligible: "This ChatGPT account can't share its plan with apps. It needs Plus or Pro.",
 };
 /** One request, streamed to the end. Anything other than a completed response is a failure. */
-export async function ask(instructions: string, input: string): Promise<string> {
+export async function ask(instructions: string, input: string, job?: Job): Promise<string> {
   const res = await fetch(`${API}/responses`, { method: "POST", signal: AbortSignal.timeout(180_000),
     headers: { authorization: `Bearer ${await bearer()}`, "content-type": "application/json" },
-    body: JSON.stringify({ model: await model(), instructions, input: [{ role: "user", content: [{ type: "input_text", text: input }] }], store: false, stream: true }) });
+    body: JSON.stringify({ model: await model(job), instructions, input: [{ role: "user", content: [{ type: "input_text", text: input }] }], store: false, stream: true }) });
   if (!res.ok || !res.body) {
     const d = await res.json().catch(() => ({})) as any;
     throw new Error(PLAN_ERRORS[d.error?.code] ?? `OpenAI answered ${res.status}: ${d.error?.message ?? "no details"}`);
@@ -165,8 +166,8 @@ export async function ask(instructions: string, input: string): Promise<string> 
   if (!done) throw new Error("The AI answer was cut off. Try again.");
   return text.trim();
 }
-export async function askJson<T>(instructions: string, input: string): Promise<T> {
-  const text = await ask(`${instructions}\n\nAnswer with one JSON object and nothing else.`, input);
+export async function askJson<T>(instructions: string, input: string, job?: Job): Promise<T> {
+  const text = await ask(`${instructions}\n\nAnswer with one JSON object and nothing else.`, input, job);
   const a = text.indexOf("{"), b = text.lastIndexOf("}");
   try { return JSON.parse(text.slice(a, b + 1)); } catch { throw new Error("The AI answer wasn't in the expected format. Try again."); }
 }
