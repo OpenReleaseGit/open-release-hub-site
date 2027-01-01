@@ -7,6 +7,7 @@ document.addEventListener("submit", e => {
 addEventListener("pageshow", e => { if ((e as PageTransitionEvent).persisted) location.reload(); });
 // Times are typed and shown in the reader's own time zone, and stored in UTC.
 document.querySelectorAll<HTMLTimeElement>("time[data-t]").forEach(t => { const d = new Date(t.dateTime); if (!isNaN(+d)) t.textContent = d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); });
+document.querySelectorAll<HTMLTimeElement>("time[data-ago]").forEach(t => { const d = new Date(t.dateTime); if (!isNaN(+d)) t.title = d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }); });
 document.querySelectorAll<HTMLInputElement>("input[data-local]").forEach(i => {
   const h = document.getElementsByName(i.dataset.local!)[0] as HTMLInputElement;
   if (h.value) { const d = new Date(h.value); i.value = new Date(+d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16); }
@@ -18,9 +19,10 @@ document.querySelectorAll<HTMLElement>("[data-count]").forEach(t => {
 });
 document.documentElement.classList.add("js");
 document.querySelectorAll<HTMLFormElement>("form[data-auto]").forEach(f => f.addEventListener("change", () => f.requestSubmit()));
-const boxes = [...document.querySelectorAll<HTMLInputElement>(".grid input[name=id]")], every = document.querySelector<HTMLInputElement>("[data-all]"), bulk = document.querySelector<HTMLButtonElement>("[data-bulk]"), what = document.querySelector<HTMLSelectElement>("select[name=what]");
+const boxes = [...document.querySelectorAll<HTMLInputElement>(".issues input[name=id]")], every = document.querySelector<HTMLInputElement>("[data-all]"), bulk = document.querySelector<HTMLButtonElement>("[data-bulk]"), what = document.querySelector<HTMLSelectElement>("select[name=what]");
 if (every && bulk && what) {
-  const see = () => { const n = boxes.filter(b => b.checked).length; every.checked = n === boxes.length; every.indeterminate = n > 0 && n < boxes.length; bulk.disabled = !n || !what.value; document.querySelector("[data-picked]")!.textContent = n ? `${n} selected` : ""; if (what.value.startsWith("close:")) bulk.dataset.ask = `Close ${n} ${n === 1 ? "issue" : "issues"} on GitHub?`; else delete bulk.dataset.ask; };
+  const bar = bulk.closest<HTMLElement>(".bulk")!;
+  const see = () => { const n = boxes.filter(b => b.checked).length; every.checked = n === boxes.length; every.indeterminate = n > 0 && n < boxes.length; bulk.disabled = !n || !what.value; document.querySelector("[data-picked]")!.textContent = `${n} selected`; bar.classList.toggle("on", n > 0); if (what.value.startsWith("close:")) bulk.dataset.ask = `Close ${n} ${document.querySelector(".issues.pr") ? (n === 1 ? "pull request" : "pull requests") : n === 1 ? "issue" : "issues"} on GitHub?`; else delete bulk.dataset.ask; };
   every.addEventListener("change", () => { boxes.forEach(b => (b.checked = every.checked)); see(); }); boxes.forEach(b => b.addEventListener("change", see)); what.addEventListener("change", see); see();
 }
 const find = document.querySelector<HTMLInputElement>("[data-find]");

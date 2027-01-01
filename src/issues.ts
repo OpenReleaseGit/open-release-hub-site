@@ -21,21 +21,34 @@ const FROM = "FROM issues i JOIN projects p ON p.id=i.project_id WHERE p.missing
 const COLD = "i.state='open' AND i.kind<>'pr' AND i.comments=0 AND i.assoc NOT IN ('OWNER','MEMBER','COLLABORATOR')";
 
 export const issueById = async (id: number) => { const r = await one(`SELECT ${COLS} ${FROM} AND i.id=?`, id); return r && hydrate(r); };
-export const VIEWS: Record<string, [string, string]> = { open: ["All open", "i.state='open'"], cold: ["Needs an answer", COLD], bug: ["Bugs", "i.state='open' AND i.kind='bug'"], feature: ["Feature requests", "i.state='open' AND i.kind='feature'"], question: ["Questions", "i.state='open' AND i.kind='question'"], pr: ["Pull requests", "i.state='open' AND i.kind='pr'"], closed: ["Closed", "i.state='closed'"] };
+/** Issues and pull requests are separate lists. Within each, rows are grouped by what they need from you. */
+export const VIEWS: Record<string, [string, string]> = { open: ["Issues", "i.state='open' AND i.kind<>'pr'"], pr: ["Pull requests", "i.state='open' AND i.kind='pr'"], closed: ["Closed", "i.state='closed'"], repos: ["By repo", "1=0"] };
+export const GROUPS: Record<string, [name: string, hint: string][]> = {
+  open: [["Needs your answer", "Someone wrote in and nobody has replied yet."], ["In progress", ""], ["Not sorted yet", "No stage set. Tick some to plan, start or close them."], ["Planned", ""], ["Waiting on them", "You asked for something and are waiting to hear back."]],
+  pr: [["From other people", "Review these, then merge or close them."], ["From your team", ""]], closed: [["Closed", ""]],
+};
+const GROUP: Record<string, string> = { open: `CASE WHEN ${COLD} THEN 0 WHEN i.stage='doing' THEN 1 WHEN i.stage='planned' THEN 3 WHEN i.stage='waiting' THEN 4 ELSE 2 END`, pr: "CASE WHEN i.assoc IN ('OWNER','MEMBER','COLLABORATOR') THEN 1 ELSE 0 END", closed: "0" };
+/** Addresses from before issues and pull requests were split. */
+const OLD: Record<string, { view: string; kind?: string }> = { cold: { view: "open" }, bug: { view: "open", kind: "bug" }, feature: { view: "open", kind: "feature" }, question: { view: "open", kind: "question" } };
 export const SORTS: Record<string, [string, string]> = { priority: ["Priority", "CASE i.priority WHEN 0 THEN 3.5 ELSE i.priority END, i.updated_at DESC"], updated: ["Last activity", "i.updated_at DESC"], newest: ["Newest", "i.created_at DESC"], oldest: ["Oldest", "i.created_at"], votes: ["Most votes", "i.votes DESC, i.comments DESC"], comments: ["Most comments", "i.comments DESC"] };
-export const tally = async (view: string) => (await one<{ n: number }>(`SELECT count(*) n ${FROM} AND ${VIEWS[view]![1]}`))!.n;
-export interface Filter { view: string; q: string; repo: number; priority: string; stage: string; sort: string; page: number }
+export const tally = async (what: "cold" | "pr") => (await one<{ n: number }>(`SELECT count(*) n ${FROM} AND ${what === "cold" ? COLD : VIEWS.pr![1]}`))!.n;
+export interface Filter { view: string; q: string; repo: number; kind: string; priority: string; stage: string; sort: string; page: number }
 export const PAGE = 50;
 export function filterFrom(get: (k: string) => string | undefined): Filter {
-  const pick = (o: object, v: string | undefined, d: string) => (v !== undefined && Object.hasOwn(o, v) ? v : d);
-  return { view: pick(VIEWS, get("view"), "open"), q: (get("q") ?? "").trim().slice(0, 100), repo: Number(get("repo")) || 0, priority: /^[0-4]$/.test(get("priority") ?? "") ? get("priority")! : "", stage: get("stage") === "new" ? "new" : pick(STAGES, get("stage") || undefined, ""), sort: pick(SORTS, get("sort"), "priority"), page: Math.max(1, Math.floor(Number(get("page"))) || 1) };
+  const pick = (o: object, v: string | undefined, d: string) => (v !== undefined && Object.hasOwn(o, v) ? v : d), old = OLD[pick(OLD, get("view"), "")], view = old?.view ?? pick(VIEWS, get("view"), "open"), kind = view === "pr" ? "" : old?.kind ?? pick(KINDS, get("kind"), "");
+  return { view, kind: view === "open" && kind === "pr" ? "" : kind, q: (get("q") ?? "").trim().slice(0, 100), repo: Number(get("repo")) || 0, priority: /^[0-4]$/.test(get("priority") ?? "") ? get("priority")! : "", stage: get("stage") === "new" ? "new" : pick(STAGES, get("stage") || undefined, ""), sort: pick(SORTS, get("sort"), "priority"), page: Math.max(1, Math.floor(Number(get("page"))) || 1) };
 }
-export async function listIssues(f: Filter): Promise<{ list: Issue[]; total: number }> {
-  const w = [VIEWS[f.view]![1]], a: (string | number)[] = [];
+function matching(f: Filter) {
+  const w = [VIEWS[f.view]![1]], a: (string | number)[] = []; if (f.kind) { w.push("i.kind=?"); a.push(f.kind); }
   if (f.repo) { w.push("i.project_id=?"); a.push(f.repo); } if (f.priority) { w.push("i.priority=?"); a.push(Number(f.priority)); } if (f.stage) { w.push("i.stage=?"); a.push(f.stage === "new" ? "" : f.stage); }
   if (f.q) { const n = /^#(\d+)$/.exec(f.q); if (n) { w.push("i.number=?"); a.push(Number(n[1])); } else { w.push("(lower(i.title) LIKE ? ESCAPE '!' OR lower(i.body) LIKE ? ESCAPE '!' OR lower(i.labels) LIKE ? ESCAPE '!' OR lower(i.author) LIKE ? ESCAPE '!' OR lower(p.name) LIKE ? ESCAPE '!')"); a.push(...Array(5).fill(`%${f.q.toLowerCase().replace(/[!%_]/g, "!$&")}%`)); } }
-  const where = `${FROM} AND ${w.join(" AND ")}`;
-  return { total: (await one<{ n: number }>(`SELECT count(*) n ${where}`, ...a))!.n, list: (await all(`SELECT ${COLS} ${where} ORDER BY ${SORTS[f.sort]![1]} LIMIT ${PAGE} OFFSET ?`, ...a, (f.page - 1) * PAGE)).map(hydrate) };
+  return { where: `${FROM} AND ${w.join(" AND ")}`, a };
+}
+export const howMany = async (f: Filter) => { const { where, a } = matching(f); return (await one<{ n: number }>(`SELECT count(*) n ${where}`, ...a))!.n; };
+export async function listIssues(f: Filter): Promise<{ groups: { name: string; hint: string; n: number; list: Issue[] }[]; total: number }> {
+  const { where, a } = matching(f), by = GROUP[f.view] ?? "0", sizes = await all<{ g: number; n: number }>(`SELECT g, count(*) n FROM (SELECT ${by} g ${where}) s GROUP BY g`, ...a);
+  const rows = await all(`SELECT ${COLS}, ${by} g ${where} ORDER BY g, ${SORTS[f.sort]![1]}, i.id LIMIT ${PAGE} OFFSET ?`, ...a, (f.page - 1) * PAGE);
+  return { total: sizes.reduce((t, s) => t + s.n, 0), groups: (GROUPS[f.view] ?? []).map(([name, hint], k) => ({ name, hint, n: sizes.find(s => s.g === k)?.n ?? 0, list: rows.filter(r => r.g === k).map(hydrate) })).filter(g => g.list.length) };
 }
 export const byRepo = async () => await all(`SELECT p.id, p.name, p.visibility, sum(CASE WHEN i.state='open' THEN 1 ELSE 0 END) open, sum(CASE WHEN i.state='open' AND i.kind='bug' THEN 1 ELSE 0 END) bugs, sum(CASE WHEN i.state='open' AND i.kind='feature' THEN 1 ELSE 0 END) features, sum(CASE WHEN i.state='open' AND i.kind='pr' THEN 1 ELSE 0 END) prs, sum(CASE WHEN ${COLD} THEN 1 ELSE 0 END) cold, max(i.updated_at) at ${FROM} GROUP BY p.id ORDER BY open DESC, p.name`);
 
