@@ -1,5 +1,6 @@
-import { all, one, run, now, log, type Row } from "./db.ts";
+import { all, one, run, now, log, setting, type Row } from "./db.ts";
 import { GITHUB_OWNER } from "./config.ts";
+import { fileLink } from "./markdown.ts";
 
 /**
  * The publishing gate. A project is served to visitors only when GitHub says the repo is public
@@ -67,8 +68,11 @@ export function downloadsFor(p: Project): Download[] {
   const latest = releasesOf(p.id, 5).find(r => !r.prerelease && r.assets.length);
   for (const a of latest?.assets ?? []) if (platformOf(a.name) || /\.zip$/i.test(a.name)) add(a.url, a.size);
   if (!out.length) {
+    // A README can promise a release file that was renamed or never uploaded. Once the releases are known, believe them.
+    const known = setting(`releases_seen_${p.id}`) ? releasesOf(p.id, 20) : null;
+    const gone = (u: string) => !!known && /\/releases\/(?:latest\/)?download\//i.test(u) && !known.some(r => r.assets.some(a => a.url.toLowerCase() === u.toLowerCase()));
     const own = new RegExp(`/(?:${GITHUB_OWNER}|zodyking)/${p.name}/`, "i");
-    for (const m of p.readme.match(FILE) ?? []) if (own.test(m) && platformOf(m)) add(m);
+    for (const m of p.readme.match(FILE) ?? []) if (own.test(m) && platformOf(m) && !gone(m)) add(fileLink(m));
   }
   const rank = (d: Download) => (d.platform ? 0 : 1);
   out.sort((a, b) => rank(a) - rank(b));

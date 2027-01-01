@@ -11,7 +11,7 @@ const git = { on: false, sha: "s1", calls: [] as any[] }; let issues: any[] = []
 const fake: any = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req): Promise<Response> {
   const u = new URL(req.url), p = u.pathname;
   if (p === "/users/OpenReleaseGit/repos" || p === "/user/repos") return Response.json(repos);
-  if (p.endsWith("/readme") && !git.on) return new Response("# Hi\n[get](https://github.com/OpenReleaseGit/Alpha/releases/download/v1/Alpha.exe)\n<script>alert(1)</script><img src=x onerror=alert(1)>");
+  if (p.endsWith("/readme") && !git.on) return new Response("# Hi\n[get](https://github.com/OpenReleaseGit/Alpha/raw/main/Alpha.exe)\n<script>alert(1)</script><img src=x onerror=alert(1)>");
   const rp = /^\/repos\/OpenReleaseGit\/(\w+)(\/.*)?$/.exec(p);
   if (rp && git.on) {
     const q = rp[2] ?? "", b = req.method === "GET" || req.method === "DELETE" ? null : await req.json() as any; if (req.method !== "GET") git.calls.push([req.method, q, b]);

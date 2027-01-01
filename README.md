@@ -5,6 +5,8 @@ The OpenRelease website and the admin suite behind it. One Bun server and one SQ
 ## See it on your computer
 
 ```bash
+git clone https://github.com/OpenReleaseGit/open-release-hub-site.git
+cd open-release-hub-site
 bun install
 bun run demo
 ```
@@ -16,7 +18,7 @@ The preview fills itself with sample projects and news from `demo/` and sends no
 ## Put it online with Dokploy
 
 1. In Dokploy, make a project and add a **Compose** service.
-2. Choose this GitHub repo and the `main` branch. Set the compose path to `./website/compose.yml`.
+2. Choose `OpenReleaseGit/open-release-hub-site` and the `main` branch. Set the compose path to `./compose.yml`.
 3. Under **Environment**, add one line with your address:
 
    ```
@@ -25,7 +27,7 @@ The preview fills itself with sample projects and news from `demo/` and sends no
 4. Point the domain at your server with a DNS A record. Then, under **Domains** (newer versions: **Settings, Networking, Domains**), add it for the service `hub` on port `4310`, with HTTPS on and Let's Encrypt as the certificate.
 5. Press **Deploy**, then open the logs. If you add or change a domain later, deploy again to apply it. They show your private admin address and a setup code.
 
-Everything is kept in the `hub-data` volume, so new deploys don't touch it. Keys are made on first run and live there too: back up that one volume and you have it all. To stop brand kit changes from redeploying the site, set the watch path to `website/**`.
+Everything is kept in the `hub-data` volume, so new deploys don't touch it. Keys are made on first run and live there too: back up that one volume and you have it all.
 
 It needs a server that stays on, because it syncs, posts and answers by itself. GitHub Pages can't run it. Without Dokploy, run `docker compose up -d --build` in this folder and point an HTTPS proxy at port 4310 of the container.
 

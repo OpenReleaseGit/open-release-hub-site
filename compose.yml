@@ -1,4 +1,4 @@
-# Made for Dokploy: set the compose path to ./website/compose.yml, add BASE_URL, add your domain on port 4310. That's all.
+# Made for Dokploy: choose this repo, add BASE_URL, add your domain on port 4310. That's all.
 services:
   hub:
     build: .
