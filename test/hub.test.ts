@@ -115,6 +115,21 @@ test("ChatGPT sign-in connects, checks the token and signs in later", async () =
   const back = await app.request(`/auth/callback?code=c&state=${lq.get("state")}`, { headers: { cookie: l.headers.get("set-cookie")!.split(";")[0]! } });
   expect(back.headers.get("location")).toBe("/admin"); expect(back.headers.get("set-cookie")).toContain("hub=");
 });
+test("on a server, ChatGPT connects from a pasted address or an uploaded file", async () => {
+  const go = async () => { const q = new URL((await get("/admin/chatgpt/link")).headers.get("location")!).searchParams; nonce = q.get("nonce")!; return q.get("state")!; };
+  const said = async (r: Response | Promise<Response>) => decodeURIComponent((await r).headers.get("location")!.replaceAll("+", " ")), paste = (address: string) => said(post("/admin/chatgpt/paste", { address }));
+  await setSecret("chatgpt", ""); const state = await go(), end = `http://127.0.0.1:4310/auth/callback?code=c&state=${state}&client_id=oaiapp_1`;
+  expect(await paste(`https://auth.openai.com/authorize?state=${state}`)).toContain("err=That isn’t the address"); // a wrong paste doesn't use up the sign-in
+  expect(await paste(end.replace(state, "other"))).toContain("expired"); expect(gpt.connection()).toBeUndefined();
+  expect(await paste(` ${end}\n`)).toContain("ok="); expect(gpt.connection()!.access_token).toBe("at1"); expect(tokenForm.redirect_uri).toBe("http://127.0.0.1:4310/auth/callback");
+  expect(await paste(end)).toContain("expired"); // works once
+  expect(await paste(`http://127.0.0.1:4310/auth/callback?error=access_denied&state=${await go()}`)).toContain("cancelled");
+  const good = gpt.connection()!; await setSecret("chatgpt", "");
+  const upload = (text: string) => { const f = new FormData(); f.set("_csrf", csrf); f.set("file", new File([text], "chatgpt.json")); return said(app.request("/admin/chatgpt/upload", { method: "POST", headers: { cookie }, body: f })); };
+  for (const bad of ["nope", "null", "{}", JSON.stringify({ ...good, scopes: "x" })]) expect(await upload(bad)).toContain("isn't a chatgpt.json");
+  expect(await upload(JSON.stringify({ ...good, host_id: "x" }))).toContain("different server"); expect(await upload(JSON.stringify({ ...good, scopes: [] }))).toContain("wasn't approved"); expect(gpt.connection()).toBeUndefined();
+  expect(await upload(JSON.stringify(good))).toContain("ok="); expect(gpt.connection()!.refresh_token).toBe("rt1");
+});
 test("tokens refresh once, even when many requests need them", async () => {
   const c = gpt.connection()!; await setSecret("chatgpt", JSON.stringify({ ...c, expires_at: 0 })); refreshes = 0; answer = { a: 1 };
   await Promise.all([1, 2, 3].map(() => gpt.askJson("x", "y"))); expect(refreshes).toBe(1);

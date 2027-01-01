@@ -17,6 +17,8 @@ document.querySelectorAll<HTMLElement>("[data-count]").forEach(t => {
   const out = document.getElementById(t.dataset.count!)!, max = Number(t.dataset.max), f = t as HTMLTextAreaElement;
   const see = () => { out.textContent = `${f.value.length} of ${max}`; out.classList.toggle("over", f.value.length > max); }; f.addEventListener("input", see); see();
 });
+// Pasting the address from a ChatGPT sign-in finishes it, with no second click.
+document.querySelector<HTMLInputElement>("[data-paste]")?.addEventListener("paste", e => { const i = e.currentTarget as HTMLInputElement; setTimeout(() => { if (/[?&]state=/.test(i.value) && /[?&](code|error)=/.test(i.value)) i.form!.requestSubmit(i.form!.querySelector("button")); }, 0); });
 document.documentElement.classList.add("js");
 document.querySelectorAll<HTMLFormElement>("form[data-auto]").forEach(f => f.addEventListener("change", () => f.requestSubmit()));
 const boxes = [...document.querySelectorAll<HTMLInputElement>(".issues input[name=id]")], every = document.querySelector<HTMLInputElement>("[data-all]"), bulk = document.querySelector<HTMLButtonElement>("[data-bulk]"), what = document.querySelector<HTMLSelectElement>("select[name=what]");
