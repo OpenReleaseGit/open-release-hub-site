@@ -37,29 +37,57 @@ void main(){
   col += vec3(.75,1.,.25)*uFlash*(1.2-r2);
   col = (col*(1.+col*.16))/(1.+col*.86); col = pow(col,vec3(1./2.2));
   col *= 1.-smoothstep(.16,1.15,r2)*.55;
-  col += (hash(gl_FragCoord.xy*.7+fract(uTime)*91.)-.5)*.035;
+  col += (hash(gl_FragCoord.xy*.7+fract(uTime)*91.)-.5)*.018;
   gl_FragColor = vec4(mix(vec3(.027,.031,.034),col,uFade),1.);
 }`,
 };
 
-export interface Stage { renderer: WebGLRenderer; scene: Scene; cam: PerspectiveCamera; film: Record<string, { value: any }>; bloom: UnrealBloomPass; small: boolean; mouse: { x: number; y: number; tx: number; ty: number; on: boolean }; resize(): void; onResize(fn: () => void): void; run(frame: (dt: number, time: number) => void): void; render(): void }
+/** What goes first when a machine can't keep up: the cost of effects, then sharpness, and never below one pixel per pixel of the page. */
+export const LEVELS = [{ work: 1, sharp: 1 }, { work: .65, sharp: .9 }, { work: .4, sharp: .75 }, { work: .22, sharp: .6 }, { work: .12, sharp: .5 }];
+/** Picks a level from how long frames take. `tick` is true when the level changed. */
+export function makePace(level = 0) {
+  const last = LEVELS.length - 1; let times: number[] = [], sum = 0, warm = 12, good = 0, patience = 5, first = 0, stuck = false, raised = false;
+  const go = (to: number) => { const moved = to !== pace.level; pace.level = to; times = []; sum = good = 0; warm = 6; return moved; };
+  const pace = { level: Math.min(last, Math.max(0, level | 0)), tick(raw: number) {
+    if (raw > .5 || (warm > 0 && warm--)) return false; // a stall or a fresh start says nothing about speed
+    times.push(raw); sum += raw; if (times.length < 8 || (times.length < 40 && sum < .7)) return false;
+    const mid = times.sort((a, b) => a - b)[times.length >> 1]!, span = sum; times = []; sum = 0;
+    if (mid > .021) {
+      good = 0; if (stuck) return false; if (raised) { patience = Math.min(120, patience * 3); raised = false; }
+      if (!first) first = mid;
+      // All the way down and no faster: the browser is holding the frame rate (a phone saving power), so blurring it was for nothing.
+      if (pace.level === last) { if (mid > first * .85 && mid < .04) { stuck = true; return go(1); } return false; }
+      return go(Math.min(last, pace.level + (mid > .045 ? 2 : 1)));
+    }
+    first = 0; stuck = false; good += span; if (good > patience) { raised = pace.level > 0; return go(Math.max(0, pace.level - 1)); }
+    return false;
+  } };
+  return pace;
+}
+const KEY = "pace:" + (globalThis.location?.pathname ?? ""), saved = () => { try { return Number(sessionStorage.getItem(KEY)) || 0; } catch { return 0; } };
+
+export interface Stage { renderer: WebGLRenderer; scene: Scene; cam: PerspectiveCamera; film: Record<string, { value: any }>; bloom: UnrealBloomPass; small: boolean; /** How much the heavy effects may cost right now, 0 to 1. */ work: number; mouse: { x: number; y: number; tx: number; ty: number; on: boolean }; resize(): void; onResize(fn: () => void): void; run(frame: (dt: number, time: number) => void): void; render(): void }
 export function makeStage(canvas: HTMLCanvasElement): Stage {
   const small = Math.min(innerWidth, innerHeight) < 620, renderer = new WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance", stencil: false });
   renderer.setClearColor(0x010202, 1); (renderer as any).transmissionResolutionScale = small ? .5 : .75;
-  let ratio = Math.min(devicePixelRatio || 1, small ? 1.4 : 1.5);
+  // A screen's own sharpness, unless that is more pixels than any effect needs. Zooming or changing screens is picked up on resize.
+  const sharpest = () => { const d = devicePixelRatio || 1, px = innerWidth * (canvas.clientHeight || innerHeight); return Math.min(d, 2, Math.max(.75, Math.sqrt((small ? 2.4e6 : 5.2e6) / px))); };
+  const pace = makePace(saved()); let ratio = 1;
   const scene = new Scene(), cam = new PerspectiveCamera(36, 1, .1, 900);
-  const composer = new EffectComposer(renderer, new WebGLRenderTarget(4, 4, { type: HalfFloatType, samples: small ? 2 : 4 })), bloom = new UnrealBloomPass(new Vector2(4, 4), .5, .75, 1), film = new ShaderPass(FILM);
+  const composer = new EffectComposer(renderer, new WebGLRenderTarget(4, 4, { type: HalfFloatType, samples: small ? 2 : 4 })), bloom = new UnrealBloomPass(new Vector2(4, 4), .5, .75, 1), glow = bloom.setSize.bind(bloom), film = new ShaderPass(FILM);
+  bloom.setSize = (w, h) => { const k = Math.min(1, 1100 / h); glow(w * k, h * k); }; // a blur needs no more than this
   composer.addPass(new RenderPass(scene, cam as Camera)); composer.addPass(bloom); composer.addPass(film);
   const mouse = { x: 0, y: 0, tx: 0, ty: 0, on: false }, subs: (() => void)[] = [];
   addEventListener("pointermove", (e: any) => { mouse.tx = e.clientX / innerWidth * 2 - 1; mouse.ty = 1 - e.clientY / innerHeight * 2; mouse.on = true; }, { passive: true });
-  function resize() { const w = innerWidth, h = canvas.clientHeight || innerHeight; renderer.setPixelRatio(ratio); renderer.setSize(w, h, false); composer.setPixelRatio(ratio); composer.setSize(w, h); cam.aspect = w / h; cam.updateProjectionMatrix(); film.uniforms.uAspect!.value = cam.aspect; for (const f of subs) f(); }
+  function resize() { const w = innerWidth, h = canvas.clientHeight || innerHeight, l = LEVELS[pace.level]!, max = sharpest(); ratio = Math.max(Math.min(max, 1), max * l.sharp); st.work = l.work;
+    const n = l.work < .5 || ratio > 1.4 ? 2 : 4; for (const t of [composer.renderTarget1, composer.renderTarget2]) if (t.samples !== n) { t.samples = n; t.dispose(); }
+    renderer.setPixelRatio(ratio); renderer.setSize(w, h, false); composer.setPixelRatio(ratio); composer.setSize(w, h); cam.aspect = w / h; cam.updateProjectionMatrix(); film.uniforms.uAspect!.value = cam.aspect; for (const f of subs) f(); }
   let wait = 0, width = innerWidth; addEventListener("resize", () => { clearTimeout(wait); wait = +setTimeout(() => { if (small && innerWidth === width) return; width = innerWidth; resize(); }, 140); }); // a phone's address bar sliding away is not a resize
-  const st: Stage = { renderer, scene, cam, film: film.uniforms as any, bloom, small, mouse, resize, onResize: f => subs.push(f), render: () => composer.render(), run(frame) {
-    let prev = 0, slow = 0, seen = 0, time = 0;
+  const st: Stage = { renderer, scene, cam, film: film.uniforms as any, bloom, small, work: 1, mouse, resize, onResize: f => subs.push(f), render: () => composer.render(), run(frame) {
+    let prev = 0, time = 0;
     const loop = (t: number) => {
       requestAnimationFrame(loop); const raw = (t - prev) / 1000; prev = t; if (document.hidden || raw <= 0 || !canvas.checkVisibility()) return;
-      // Give up sharpness before smoothness.
-      if (raw < .3 && ++seen > 45) { slow = slow * .95 + (raw > .022 ? .05 : 0); if (slow > .6 && ratio > .55) { ratio = Math.max(.55, ratio * .82); slow = 0; seen = 0; resize(); } }
+      if (pace.tick(raw)) { resize(); try { sessionStorage.setItem(KEY, String(pace.level)); } catch {} }
       const dt = Math.min(raw, 1 / 30), e = 1 - Math.exp(-dt * 4); time += dt; mouse.x += (mouse.tx - mouse.x) * e; mouse.y += (mouse.ty - mouse.y) * e; film.uniforms.uTime!.value = time;
       frame(dt, time); composer.render();
     };

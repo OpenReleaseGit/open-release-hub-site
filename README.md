@@ -112,7 +112,7 @@ Only the OpenAI feed was checked when this was built. The others are listed with
 | Lab | `client/lab.ts` | Type a word and four worlds spell it. Share one with `/lab?say=hello` |
 | About | `client/about.ts` | The icon comes apart as you read |
 
-They share a stage (`stage.ts`: HDR, bloom, lens and film grain, and it lowers sharpness on slower machines), a lake, glass, a city and a swarm. Without WebGL, on a data saver or with reduced motion, visitors get the same words and links as plain pages.
+They share a stage (`stage.ts`: HDR, bloom, lens and film grain, and on slower machines it thins out the heavy effects first, then sharpness, and brings both back when it can), a lake, glass, a city and a swarm. Without WebGL, on a data saver or with reduced motion, visitors get the same words and links as plain pages.
 
 In the Lab's wall, every tile sits on its own spring. That physics lives in `kernel/`, written twice: in Blood for WebAssembly and in TypeScript. Blood is a pre-alpha language, so the TypeScript one runs unless you build the other:
 

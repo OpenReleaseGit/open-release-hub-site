@@ -33,7 +33,7 @@ export async function start(canvas: HTMLCanvasElement) {
     clouds = { roofs: swarm.from(roofs, .8), galaxy: swarm.galaxy(SKY, tall ? 34 : 56, .5), words: swarm.draw(lettering(tall ? ["then", "we", "let", "them", "go"] : ["then we", "let them go"]), tall ? .62 : 2.05, tall ? 22 : 86, 3, SKY),
       icon: swarm.draw((g, w, h) => { const s = h / 100; g.setTransform(s, 0, 0, s, (w - h) / 2, 0); g.fillStyle = "#fff"; for (const d of document.querySelectorAll("#ring path")) g.fill(new Path2D(d.getAttribute("d")!)); }, 1, tall ? 22 : 46, 6, SKY) };
   }
-  st.onResize(() => { build(); const px = st.renderer.getPixelRatio() * innerHeight / 900; swarm.u.uPx.value = lake.px.value = universe.px.value = px; const b = st.renderer.getDrawingBufferSize(size); universe.size(b.x, b.y); read(); });
+  st.onResize(() => { build(); const px = st.renderer.getPixelRatio() * innerHeight / 900; swarm.u.uPx.value = lake.px.value = universe.px.value = px; const b = st.renderer.getDrawingBufferSize(size); universe.size(b.x, b.y, st.work); read(); });
 
   /* ---------- Scroll, hold, let go ---------- */
   const track = document.querySelector<HTMLElement>(".trip")!, hold = document.getElementById("hold")!, dial = document.getElementById("dial")!, arc = dial.querySelector("circle:last-child") as SVGCircleElement, sound = makeSound(document.getElementById("sound") as HTMLButtonElement);
@@ -97,7 +97,7 @@ export async function start(canvas: HTMLCanvasElement) {
     }
     cam.position.copy(eye); cam.up.copy(up3).normalize(); cam.lookAt(look); if (Math.abs(cam.fov - fov) > .005) { cam.fov = fov; cam.updateProjectionMatrix(); }
     lake.step(dt); if (A) universe.march(st.renderer, cam);
-    film.uRush!.value = rush + Math.min(.08, speed * .3); film.uFlash!.value = flash; film.uAber!.value = (p < .02 ? .0005 : .0014) + pull * .004 + rush * .012 + (p > .022 && p < .06 ? .004 : 0); bloom.strength = E ? .17 : C ? .34 : p < .16 ? .13 : .22; bloom.radius = .62; bloom.threshold = 1; film.uExposure!.value = E ? .92 : 1.12;
+    film.uRush!.value = rush + Math.min(.08, speed * .3); film.uFlash!.value = flash; film.uAber!.value = (p < .02 ? .0002 : .0014) + pull * .004 + rush * .012 + (p > .022 && p < .06 ? .004 : 0); bloom.strength = E ? .17 : C ? .34 : p < .16 ? .13 : .22; bloom.radius = .62; bloom.threshold = 1; film.uExposure!.value = E ? .92 : 1.12;
     document.body.dataset.tone = "light"; document.body.classList.toggle("moving", p > .012); arc.style.strokeDashoffset = String(151 * (1 - pull)); sound.level(pull, rush * 3);
   }
   st.resize(); read(); p = last = want; shoot(1 / 60, 0); st.renderer.compile(scene, cam); st.render();
