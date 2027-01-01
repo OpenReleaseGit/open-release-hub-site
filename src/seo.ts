@@ -2,7 +2,7 @@ import type { Project } from "./projects.ts";
 import { downloadsFor } from "./projects.ts";
 export interface Check { ok: boolean; text: string }
 /** Things a page can control. Rankings also depend on links, demand and time, which no checklist sees. */
-export function audit(p: Project, others: Project[]): { score: number; checks: Check[] } {
+export async function audit(p: Project, others: Project[]): Promise<{ score: number; checks: Check[] }> {
   const c = p.content, t = c.seoTitle ?? "", d = c.seoDescription ?? "", words = [c.summary, ...(c.features ?? []).map(f => f.text), ...(c.faq ?? []).map(f => f.a), ...(c.steps ?? [])].join(" ").split(/\s+/).filter(Boolean).length;
   const checks: Check[] = [
     { ok: t.length >= 25 && t.length <= 60, text: t ? `Search title is ${t.length} characters (aim for 25 to 60)` : "Write a search title" },
@@ -16,7 +16,7 @@ export function audit(p: Project, others: Project[]): { score: number; checks: C
     { ok: words >= 150, text: `${words} words of original text besides the README (aim for 150)` },
     { ok: !!c.platforms, text: "Say what it runs on" },
     { ok: !!p.audience, text: "Choose an audience page" },
-    { ok: downloadsFor(p).some(x => x.kind === "app") || /docker|add-on|hacs/i.test(c.platforms ?? ""), text: "Has a ready-made download, or runs from Docker or Home Assistant" },
+    { ok: (await downloadsFor(p)).some(x => x.kind === "app") || /docker|add-on|hacs/i.test(c.platforms ?? ""), text: "Has a ready-made download, or runs from Docker or Home Assistant" },
     { ok: !!p.license, text: p.license ? `Licensed under ${p.license}` : "Add a license file on GitHub. Without one, people can read the code but have no right to reuse it" },
   ];
   return { score: Math.round(checks.filter(x => x.ok).length / checks.length * 100), checks };

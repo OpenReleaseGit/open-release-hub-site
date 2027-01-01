@@ -1,5 +1,6 @@
 import { raw } from "hono/html";
-import { ADMIN, DEMO } from "../config.ts";
+import { DEMO } from "../config.ts";
+import { ADMIN } from "../door.ts";
 import { asset } from "../assets.ts";
 import { one } from "../db.ts";
 import { aiReady } from "../chatgpt.ts";
@@ -9,8 +10,8 @@ import { glyphOf } from "./public.tsx";
 import { F, Shell, When, type Ctx } from "./admin.tsx";
 
 const base = (p: Project) => `${ADMIN}/projects/${p.id}`;
-export function RepoTabs({ p, on }: { p: Project; on: string }) {
-  const n = one<{ n: number }>("SELECT count(*) n FROM issues WHERE project_id=? AND state='open'", p.id)!.n;
+export async function RepoTabs({ p, on }: { p: Project; on: string }) {
+  const n = (await one<{ n: number }>("SELECT count(*) n FROM issues WHERE project_id=? AND state='open'", p.id))!.n;
   return <nav class="tabs" aria-label={p.title}>{([["readme", "README", "/readme"], ["files", "Files", "/files"], ["releases", "Releases", "/releases"], ["site", "Site page", ""], ["settings", "Settings", "/settings"]] as const).map(([k, name, to]) => <a href={base(p) + to} aria-current={k === on ? "page" : undefined}>{name}</a>)}<a href={`${ADMIN}/issues?repo=${p.id}`}>Issues{n ? <span class="n">{n}</span> : null}</a><a href={`https://github.com/${p.repo}`} target="_blank" rel="noopener">GitHub</a></nav>;
 }
 const json = (o: unknown) => raw(JSON.stringify(o).replace(/</g, "\\u003c").replace(/\u2028|\u2029/g, " "));

@@ -32,24 +32,24 @@ export function hydrate(r: Row): Project {
   return { ...(r as any), topics: parse(r.topics, []), art: parse<Art[]>(r.art, []), content, draft: r.draft ? parse<Content | null>(r.draft, null) : null,
     title: content.title || r.name.replace(/[-_]+/g, " "), tagline: content.tagline || r.description || "" };
 }
-export const live = () => all(`SELECT * FROM projects WHERE ${LIVE} ORDER BY rank, pushed_at DESC`).map(hydrate);
-export const liveBySlug = (slug: string) => { const r = one(`SELECT * FROM projects WHERE ${LIVE} AND slug=?`, slug); return r && hydrate(r); };
-export const byId = (id: number) => { const r = one("SELECT * FROM projects WHERE id=?", id); return r && hydrate(r); };
-export const releasesOf = (id: number, limit = 20): Release[] =>
-  all("SELECT * FROM releases WHERE project_id=? ORDER BY published_at DESC LIMIT ?", id, limit).map(r => ({ ...(r as any), assets: parse(r.assets, []) }));
+export const live = async () => (await all(`SELECT * FROM projects WHERE ${LIVE} ORDER BY rank, pushed_at DESC NULLS LAST`)).map(hydrate);
+export const liveBySlug = async (slug: string) => { const r = await one(`SELECT * FROM projects WHERE ${LIVE} AND slug=?`, slug); return r && hydrate(r); };
+export const byId = async (id: number) => { const r = await one("SELECT * FROM projects WHERE id=?", id); return r && hydrate(r); };
+export const releasesOf = async (id: number, limit = 20): Promise<Release[]> =>
+  (await all("SELECT * FROM releases WHERE project_id=? ORDER BY published_at DESC LIMIT ?", id, limit)).map(r => ({ ...(r as any), assets: parse(r.assets, []) }));
 export const isEligible = (p: Pick<Project, "visibility" | "fork" | "missing">) => p.visibility === "public" && !p.fork && !p.missing;
 export const isLive = (p: Project) => isEligible(p) && !!p.approved;
 
-export function approve(id: number, by: string) {
-  const p = byId(id);
+export async function approve(id: number, by: string) {
+  const p = await byId(id);
   if (!p) throw new Error("That project no longer exists.");
   if (!isEligible(p)) throw new Error(p.fork ? "Forks can't be published." : "Make the repo public on GitHub first, then approve it here.");
-  run("UPDATE projects SET approved=1, held=0, approved_at=?, approved_by=?, updated_at=? WHERE id=?", now(), by, now(), id);
-  log(by, `Approved ${p.title} for the public site`);
+  await run("UPDATE projects SET approved=1, held=0, approved_at=?, approved_by=?, updated_at=? WHERE id=?", now(), by, now(), id);
+  await log(by, `Approved ${p.title} for the public site`);
 }
-export function unpublish(id: number, by: string) {
-  run("UPDATE projects SET approved=0, held=1, updated_at=? WHERE id=?", now(), id);
-  log(by, `Took ${byId(id)?.title} off the public site`);
+export async function unpublish(id: number, by: string) {
+  await run("UPDATE projects SET approved=0, held=1, updated_at=? WHERE id=?", now(), id);
+  await log(by, `Took ${(await byId(id))?.title} off the public site`);
 }
 
 const FILE = /https?:\/\/(?:github\.com|raw\.githubusercontent\.com)\/[^\s"')<>]+?\.(?:exe|msi|msix|apk|dmg|pkg|deb|rpm|AppImage|zip)(?=["')\s<>]|$)/gi;
@@ -58,18 +58,18 @@ export const platformOf = (file: string) =>
   /\.(exe|msi|msix)$/i.test(file) ? "Windows" : /\.apk$/i.test(file) ? "Android" : /\.(dmg|pkg)$/i.test(file) ? "macOS" : /\.(deb|rpm|AppImage)$/i.test(file) ? "Linux" : "";
 
 /** Best download first: a release file, then a link the README offers, then the source code. */
-export function downloadsFor(p: Project): Download[] {
+export async function downloadsFor(p: Project): Promise<Download[]> {
   const out: Download[] = [];
   const add = (url: string, size?: number) => {
     const file = decodeURIComponent(url.split("/").pop()!.split("?")[0]!);
     if (!out.some(d => d.url === url)) out.push({ label: file, url, kind: "app", platform: platformOf(file), size });
   };
   if (p.download_url) add(p.download_url);
-  const latest = releasesOf(p.id, 5).find(r => !r.prerelease && r.assets.length);
+  const latest = (await releasesOf(p.id, 5)).find(r => !r.prerelease && r.assets.length);
   for (const a of latest?.assets ?? []) if (platformOf(a.name) || /\.zip$/i.test(a.name)) add(a.url, a.size);
   if (!out.length) {
     // A README can promise a release file that was renamed or never uploaded. Once the releases are known, believe them.
-    const known = setting(`releases_seen_${p.id}`) ? releasesOf(p.id, 20) : null;
+    const known = setting(`releases_seen_${p.id}`) ? (await releasesOf(p.id, 20)) : null;
     const gone = (u: string) => !!known && /\/releases\/(?:latest\/)?download\//i.test(u) && !known.some(r => r.assets.some(a => a.url.toLowerCase() === u.toLowerCase()));
     const own = new RegExp(`/(?:${GITHUB_OWNER}|zodyking)/${p.name}/`, "i");
     for (const m of p.readme.match(FILE) ?? []) if (own.test(m) && platformOf(m) && !gone(m)) add(fileLink(m));

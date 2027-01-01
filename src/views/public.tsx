@@ -59,10 +59,10 @@ function Layout(o: Page) {
 }
 const NAV = [["projects", "Projects"], ["news", "News"], ["lab", "Lab"], ["about", "About"]] as const;
 const Social = () => <ul class="social" aria-label="OpenRelease elsewhere">{socialLinks().map(l => <li><a href={l.url} rel="me noopener" aria-label={l.name} title={l.name}><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d={l.icon} /></svg></a></li>)}{DEMO ? NETWORKS.slice(0, 9).filter(n => !addressOf(n.id)).map(n => <li class="todo" title={`${n.name}: add the link in the admin`}><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d={n.icon} /></svg></li>) : null}</ul>;
-const Links = () => <div class="base"><Social /><nav aria-label="Footer"><a href="/projects">Projects</a>{live().length ? Object.entries(AUDIENCES).filter(([k]) => live().some(p => p.audience === k)).map(([k, a]) => <a href={`/for/${k}`}>{a.name}</a>) : null}<a href="/news">News</a><a href="/lab">Lab</a><a href="/about">About</a><a href="/releases">Releases</a></nav></div>;
+const Links = async () => { const on = await live(); return <div class="base"><Social /><nav aria-label="Footer"><a href="/projects">Projects</a>{on.length ? Object.entries(AUDIENCES).filter(([k]) => on.some(p => p.audience === k)).map(([k, a]) => <a href={`/for/${k}`}>{a.name}</a>) : null}<a href="/news">News</a><a href="/lab">Lab</a><a href="/about">About</a><a href="/releases">Releases</a></nav></div>; };
 const itemList = (list: Project[]) => ({ "@type": "ItemList", itemListElement: list.map((p, i) => ({ "@type": "ListItem", position: i + 1, url: `${BASE_URL}/projects/${p.slug}`, name: p.title })) });
 const crumbs = (...c: [string, string][]) => ({ "@type": "BreadcrumbList", itemListElement: c.map(([name, path], i) => ({ "@type": "ListItem", position: i + 1, name, item: BASE_URL + path })) });
-const MainButton = ({ p }: { p: Project }) => { const d = downloadsFor(p)[0]!;
+const MainButton = async ({ p }: { p: Project }) => { const d = (await downloadsFor(p))[0]!;
   return d.kind === "source" && p.content.steps?.length ? <a class="btn" href={`/projects/${p.slug}#install`}>Set it up</a> : <a class="btn" href={`/get/${p.slug}/0`} rel="nofollow">{d.kind === "source" ? "Get the source" : d.platform ? `Download for ${d.platform}` : "Download"}</a>; };
 /** What stands on the water for a project: its uploaded images, or its glass symbol until there are some. */
 const Flat = ({ p, id = p ? glyphOf(p) : "symbol", eager }: { p?: Project; id?: string; eager?: boolean }) => p?.art.length ? <img class="still shot" src={`/art/${p.art[0]!.f}`} width={p.art[0]!.w} height={p.art[0]!.h} alt={alt(p, p.art[0]!)} loading={eager ? undefined : "lazy"} decoding="async" /> : <svg class="still" viewBox="0 0 100 100" aria-hidden="true">{raw(art(id))}</svg>;
@@ -78,8 +78,8 @@ export function Home() {
     <button id="hold" type="button">Hold, then let go</button><button id="sound" type="button" aria-pressed="false">Sound off</button><svg id="dial" viewBox="0 0 56 56" aria-hidden="true"><g><circle cx="28" cy="28" r="24" /><circle cx="28" cy="28" r="24" /></g></svg>
   </Layout>;
 }
-export function ProjectsPage({ audience }: { audience?: string }) {
-  const everything = live(), a = audience ? AUDIENCES[audience] : undefined, list = a ? everything.filter(p => p.audience === audience) : everything, path = a ? `/for/${audience}` : "/projects", ids = [...new Set(["symbol", ...list.map(glyphOf)])];
+export async function ProjectsPage({ audience }: { audience?: string }) {
+  const everything = await live(), a = audience ? AUDIENCES[audience] : undefined, list = a ? everything.filter(p => p.audience === audience) : everything, path = a ? `/for/${audience}` : "/projects", ids = [...new Set(["symbol", ...list.map(glyphOf)])];
   return <Layout path={path} nav="projects" noindex={!list.length} title={a ? `${a.h1} | OpenRelease` : "All projects | OpenRelease"} description={a?.description ?? "Every OpenRelease app, one screen each: desktop tools, Home Assistant add-ons, TV apps and self-hosted software. Download links, guides and source code."}
     scene={{ file: "monuments.js", data: { glyphs: Object.fromEntries(ids.map(g => [g, art(g)])) } }} ld={[ORG, { "@type": "CollectionPage", url: BASE_URL + path, name: a?.h1 ?? "All projects", mainEntity: itemList(list) }, crumbs(["Home", "/"], [a?.name ?? "Projects", path])]}>
     <h1 class="sr">{a?.h1 ?? "All projects"}</h1>
@@ -89,9 +89,9 @@ export function ProjectsPage({ audience }: { audience?: string }) {
       <p>{list.map((p, i) => <><a href={`/projects/${p.slug}`}>{p.title}</a>{i < list.length - 1 ? <span class="faint">, </span> : null}</>)}</p></section> : null}
   </Layout>;
 }
-export function ProjectPage({ p }: { p: Project }) {
-  const c = p.content, dl = downloadsFor(p), rel = releasesOf(p.id, 3), v = rel.find(r => !r.prerelease), url = `${BASE_URL}/projects/${p.slug}`, g = glyphOf(p);
-  const everything = live(), at = everything.findIndex(x => x.id === p.id), next = everything.length > 1 ? everything[(at + 1) % everything.length]! : undefined, aud = AUDIENCES[p.audience];
+export async function ProjectPage({ p }: { p: Project }) {
+  const c = p.content, dl = await downloadsFor(p), rel = await releasesOf(p.id, 3), v = rel.find(r => !r.prerelease), url = `${BASE_URL}/projects/${p.slug}`, g = glyphOf(p);
+  const everything = await live(), at = everything.findIndex(x => x.id === p.id), next = everything.length > 1 ? everything[(at + 1) % everything.length]! : undefined, aud = AUDIENCES[p.audience];
   const app = { "@type": "SoftwareApplication", "@id": `${url}#app`, name: p.title, description: c.seoDescription ?? p.tagline, url, applicationCategory: c.category ?? "UtilitiesApplication", operatingSystem: c.platforms, softwareVersion: v?.tag, dateModified: p.pushed_at ?? undefined, image: `${BASE_URL}/og/${p.slug}.jpg`, screenshot: p.art.length ? p.art.map(a => `${BASE_URL}/art/${a.f}`) : undefined, downloadUrl: `${BASE_URL}/get/${p.slug}/0`, license: p.license ? `https://spdx.org/licenses/${p.license}` : undefined, author: { "@id": ORG["@id"] }, featureList: c.features?.map(f => f.title) };
   return <Layout path={`/projects/${p.slug}`} nav="projects" og={p.slug} title={c.seoTitle ?? `${p.title} | OpenRelease`} description={c.seoDescription ?? p.tagline} scene={{ file: "monuments.js", data: { glyphs: Object.fromEntries([g, ...(next ? [glyphOf(next)] : [])].map(x => [x, art(x)])) } }}
     ld={[ORG, app, { "@type": "SoftwareSourceCode", name: p.title, codeRepository: `https://github.com/${p.repo}`, programmingLanguage: p.language ?? undefined, targetProduct: { "@id": app["@id"] } }, crumbs(["Home", "/"], ["Projects", "/projects"], [p.title, `/projects/${p.slug}`]), ...(c.faq?.length ? [{ "@type": "FAQPage", mainEntity: c.faq.map(f => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) }] : [])]}>
@@ -110,8 +110,8 @@ export function ProjectPage({ p }: { p: Project }) {
   </Layout>;
 }
 const newsLd = (a: Article) => ({ "@type": "NewsArticle", headline: a.title, description: a.dek, datePublished: a.published_at, dateModified: a.updated_at, url: `${BASE_URL}/news/${a.slug}`, image: `${BASE_URL}/og/news-${a.slug}.jpg`, articleSection: a.topic, author: { "@id": ORG["@id"] }, publisher: { "@id": ORG["@id"] }, isBasedOn: a.sources.map(s => s.url) });
-export function NewsPage() {
-  const list = liveNews(), top = list.slice(0, 7), rest = list.slice(7);
+export async function NewsPage() {
+  const list = await liveNews(), top = list.slice(0, 7), rest = list.slice(7);
   return <Layout path="/news" nav="news" noindex={!list.length} title="AI news for people who run their own software | OpenRelease" description="Short, sourced AI news for creators, home labs and small businesses: open models, tools, security and what each one means for your own setup." scene={{ file: "news.js", data: {} }}
     ld={[ORG, { "@type": "CollectionPage", url: `${BASE_URL}/news`, name: "AI news", mainEntity: { "@type": "ItemList", itemListElement: list.slice(0, 20).map((a, i) => ({ "@type": "ListItem", position: i + 1, url: `${BASE_URL}/news/${a.slug}`, name: a.title })) } }, crumbs(["Home", "/"], ["News", "/news"])]}>
     <h1 class="sr">AI news</h1>
@@ -119,8 +119,8 @@ export function NewsPage() {
     {rest.length ? <section class="older" data-dim>{rest.map(a => <a href={`/news/${a.slug}`}>{a.title}</a>)}</section> : null}
   </Layout>;
 }
-export function ArticlePage({ a, preview }: { a: Article; preview?: boolean }) {
-  const more = liveNews(8).filter(x => x.id !== a.id).slice(0, 4);
+export async function ArticlePage({ a, preview }: { a: Article; preview?: boolean }) {
+  const more = (await liveNews(8)).filter(x => x.id !== a.id).slice(0, 4);
   return <Layout path={`/news/${a.slug}`} nav="news" noindex={preview} og={`news-${a.slug}`} title={`${a.title} | OpenRelease`} description={a.dek} scene={{ file: "news.js", data: {} }} ld={[ORG, newsLd(a), crumbs(["Home", "/"], ["News", "/news"], [a.title, `/news/${a.slug}`])]}>
     <article><header class="read" data-seed={a.slug}><h1>{a.title}</h1><p>{a.dek}</p></header>
       <div class="copy" data-dim>{a.body.split(/\n\n+/).map(p => <p>{p}</p>)}{a.why ? <p class="why">{a.why}</p> : null}
@@ -138,10 +138,10 @@ export const AboutPage = () => <Layout path="/about" nav="about" title="About Op
   <section class="say"><div><h2>You can open it up</h2><p>Each project links to its source on GitHub. Read it, change it, run it on your own machine. The license on each repo says what you may do with it.</p></div></section>
   <section class="say"><div><h2>Someone says yes first</h2><p>A project appears on this site only when its repo is public and one of us has approved it. If the repo goes private, the page goes too.</p></div></section>
   <section class="say"><div><h2>Then it’s yours</h2><p>Tell us what broke by opening an issue on the project. Leave passwords and private details out of screenshots.</p><div class="acts"><a class="btn" href="/projects">See the projects</a><a class="plain" href={GH}>OpenRelease on GitHub</a></div></div></section></Layout>;
-export function latestReleases(n: number) {
-  const list = live(), map = new Map(list.map(p => [p.id, p]));
-  return all("SELECT * FROM releases ORDER BY published_at DESC LIMIT 400").filter(r => map.has(r.project_id)).slice(0, n).map(r => ({ r, p: map.get(r.project_id)! }));
+export async function latestReleases(n: number) {
+  const list = await live(), map = new Map(list.map(p => [p.id, p]));
+  return (await all("SELECT * FROM releases ORDER BY published_at DESC LIMIT 400")).filter(r => map.has(r.project_id)).slice(0, n).map(r => ({ r, p: map.get(r.project_id)! }));
 }
-export const ReleasesPage = () => { const items = latestReleases(30); return <Layout path="/releases" nav="releases" noindex={!items.length} title="Latest releases | OpenRelease" description="New versions of every OpenRelease app, newest first, with notes on what changed and links to download." ld={[ORG, crumbs(["Home", "/"], ["Releases", "/releases"])]}>
+export const ReleasesPage = async () => { const items = await latestReleases(30); return <Layout path="/releases" nav="releases" noindex={!items.length} title="Latest releases | OpenRelease" description="New versions of every OpenRelease app, newest first, with notes on what changed and links to download." ld={[ORG, crumbs(["Home", "/"], ["Releases", "/releases"])]}>
   <div class="page"><h1>What’s new</h1><p class="intro">{items.length ? <>New versions of every project, newest first. There’s also a <a href="/feed.xml">feed</a>.</> : <>No tagged versions yet. The <a href="/projects">projects page</a> has the current builds.</>}</p><div class="gap">{items.map(({ r, p }) => <article class="rel"><div><h2><a href={`/projects/${p.slug}`}>{p.title} {r.tag}</a></h2><time datetime={r.published_at}>{day(r.published_at)}</time></div><div><div class="doc">{raw(renderMarkdown((r.notes || "").slice(0, 3000), p))}</div></div></article>)}</div></div></Layout>; };
 export const NotFound = () => <Layout path="/404" noindex title="Page not found | OpenRelease" description="This page isn't here."><div class="page"><h1>Nothing here</h1><p class="intro">The page may have moved, or the project was taken down. Everything we publish is on the <a href="/projects">projects page</a>.</p></div></Layout>;

@@ -16,13 +16,13 @@ function wrap(s: string, per: number, lines: number) {
 }
 const cache = new Map<string, Uint8Array>();
 /** Share images, drawn from the icon and the project's glyph. */
-export function shareImage(slug: string): Uint8Array | null {
-  if (slug.startsWith("news-")) { const a = newsBySlug(slug.slice(5)); return a ? newsImage(a.title, a.topic) : null; }
-  const p = slug === "home" ? null : liveBySlug(slug);
+export async function shareImage(slug: string): Promise<Uint8Array | null> {
+  if (slug.startsWith("news-")) { const a = await newsBySlug(slug.slice(5)); return a ? newsImage(a.title, a.topic) : null; }
+  const p = slug === "home" ? null : (await liveBySlug(slug));
   if (slug !== "home" && !p) return null;
   const name = p?.title ?? "OpenRelease", text = p?.tagline ?? "Apps for creators, home labs and small businesses.";
   const art = p ? GLYPHS[p.glyph || guessGlyph(`${p.name} ${p.tagline}`)]?.svg ?? "" : "";
-  const shot = p?.art[0], pic = shot && !shot.f.endsWith(".webp") && read(shot.f), key = `${name}|${text}|${art}|${shot?.f}`;
+  const shot = p?.art[0], pic = shot && !shot.f.endsWith(".webp") && (await read(shot.f)), key = `${name}|${text}|${art}|${shot?.f}`;
   if (cache.has(key)) return cache.get(key)!;
   const size = Math.min(104, 1180 / name.length);
   const mark = `<path d="${SYMBOL_RING}" fill="#D2FF15"/><path d="${SYMBOL_ARROW}" fill="#D2FF15"/>`;

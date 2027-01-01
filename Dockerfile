@@ -13,6 +13,6 @@ USER bun
 ENV HOST=0.0.0.0 PORT=4310 DATA_DIR=/data NODE_ENV=production
 VOLUME /data
 EXPOSE 4310
-# Dokploy sends visitors only to a healthy container, so check often while starting.
-HEALTHCHECK --interval=30s --timeout=4s --start-period=30s --start-interval=1s CMD bun -e "fetch('http://127.0.0.1:4310/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+# Dokploy sends visitors only to a healthy container, so check often while starting. The site waits up to a minute for Postgres.
+HEALTHCHECK --interval=30s --timeout=4s --start-period=90s --start-interval=1s CMD bun -e "fetch('http://127.0.0.1:4310/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
 CMD ["bun", "src/server.ts"]
