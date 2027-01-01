@@ -378,11 +378,11 @@ app.post(`${ADMIN}/chatgpt/upload`, act(`${ADMIN}/settings`, async c => {
   return keepGpt(c.get("s"), await gpt.readFile(await f.text()));
 }));
 app.post(`${ADMIN}/chatgpt/disconnect`, act(`${ADMIN}/settings`, async c => { await gpt.disconnect(); await log(who(c), "Disconnected ChatGPT"); return "ChatGPT is disconnected."; }));
-const keep = async (c: Context<Env>, k: string) => { const v = s(c, k); if (v) await setSecret(k, v === "-" ? "" : v); };
-app.post(`${ADMIN}/settings/key`, act(`${ADMIN}/settings`, async c => { await keep(c, "openai_key"); return "Saved."; }));
+const keep = async (c: Context<Env>, k: string, looks: RegExp, hint: string) => { const v = s(c, k); if (v && v !== "-" && !looks.test(v)) throw new Error(`${hint} Nothing was saved.`); if (v) await setSecret(k, v === "-" ? "" : v); };
+app.post(`${ADMIN}/settings/key`, act(`${ADMIN}/settings`, async c => { await keep(c, "openai_key", /^sk-\S+$/, "An OpenAI API key starts with sk-. Your browser may have filled in something else."); return "Saved."; }));
 app.get(`${ADMIN}/ai`, async c => html(c, <AiSettings x={x(c)} models={gpt.aiReady() ? await gpt.listModels().catch(() => []) : []} />));
 app.post(`${ADMIN}/ai`, act(`${ADMIN}/ai`, async c => { await saveJobs(c.get("form")); await log(who(c), "Changed the AI settings"); return "Saved."; }));
-app.post(`${ADMIN}/settings/github`, act(`${ADMIN}/settings`, async c => { await keep(c, "github_token"); if (["15", "30", "60", "360"].includes(s(c, "sync_minutes"))) await setSetting("sync_minutes", s(c, "sync_minutes")); return "Saved. Use Sync GitHub now on the Projects page to load your repos."; }));
+app.post(`${ADMIN}/settings/github`, act(`${ADMIN}/settings`, async c => { await keep(c, "github_token", /^(gh[a-z]_|github_pat_)\S+$|^[a-f0-9]{40}$/, "A GitHub token starts with github_pat_ or ghp_. Your browser may have filled in something else."); if (["15", "30", "60", "360"].includes(s(c, "sync_minutes"))) await setSetting("sync_minutes", s(c, "sync_minutes")); return "Saved. Use Sync GitHub now on the Projects page to load your repos."; }));
 app.post(`${ADMIN}/settings/social`, act(`${ADMIN}/settings#social`, async c => { await saveSocial(k => s(c, k)); await log(who(c), "Changed the social links"); return "Saved. The footer shows them now."; }));
 app.post(`${ADMIN}/settings/password`, async c => { try { await auth.changePassword(c.get("s").admin.id, s(c, "current"), s(c, "next")); return back(c, `${ADMIN}/login`, { err: "Password changed. Sign in with the new one." }); } catch (e) { return back(c, `${ADMIN}/settings`, { err: errorText(e) }); } });
 

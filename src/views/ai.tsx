@@ -16,7 +16,7 @@ export async function AiSettings({ x, models }: { x: Ctx; models: { slug: string
   const Pick = ({ name, now, none }: { name: string; now: string; none: string }) => models.length ? <label>Model<select name={name}><option value="">{none}</option>{now && !models.some(m => m.slug === now) ? <option value={now} selected>{now} (not offered right now)</option> : null}{models.map(m => <option value={m.slug} selected={m.slug === now}>{m.name}</option>)}</select></label> : null;
   return <Shell x={x} title="Settings">
     {setting("autopilot", "1") === "1" ? null : <p class="note">Automation is paused, so nothing below runs by itself. Resume it on <a href={ADMIN}>Home</a>.</p>}{aiReady() ? null : <p class="note"><a href={`${ADMIN}/settings#chatgpt`}>Connect ChatGPT</a> to use these. You can set them up now.</p>}
-    <F x={x} to={`${ADMIN}/ai`}><h2 style="margin-top:10px">What runs by itself</h2><p class="lede">Switch off anything you’d rather do yourself. What’s off waits for you instead.</p>
+    <F x={x} to={`${ADMIN}/ai`}><h2 style="margin-top:10px">What runs by itself</h2><p class="lede">Switch off anything you’d rather do yourself.</p>
       <fieldset class="auto"><legend>Replies to messages</legend>
         <A k="replies_write" title="Suggest a reply to each new message">Off, messages arrive without a suggestion. You can still ask for one in the Inbox.</A>
         <A k="replies_send" title="Send replies without asking">{replying ? `Allowed for ${replying}. ` : "No account allows this yet. "}Choose which do in {accounts}.</A>

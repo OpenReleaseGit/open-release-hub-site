@@ -8,7 +8,7 @@ export const JOBS = {
   news: { name: "AI news stories", about: "Stories written from your news sources" },
   issues: { name: "GitHub issue replies", about: "Summaries and suggested replies on the Issues page" },
   pages: { name: "Project pages", about: "Page text drafted from a repo’s README" },
-  readme: { name: "README edits", about: "“Ask ChatGPT” in the README designer" },
+  readme: { name: "README edits", about: "“Rewrite with ChatGPT” in the README designer" },
 } as const;
 export type Job = keyof typeof JOBS;
 export const JOB_IDS = Object.keys(JOBS) as Job[];
