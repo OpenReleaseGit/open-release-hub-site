@@ -23,7 +23,12 @@ const jwks = createRemoteJWKSet(new URL(`${ISSUER}/.well-known/jwks.json`));
 export interface Credentials { client_id: string; host_id: string; sub: string; email?: string; name?: string; scopes: string[]; access_token: string; refresh_token: string; id_token: string; expires_at: number }
 export interface Attempt { state: string; nonce: string; verifier: string; redirect: string; clientId: string; purpose: "link" | "login"; at: number; adminId?: number }
 
-export async function hostId() { let id = setting("chatgpt_host"); if (!id) await setSetting("chatgpt_host", (id = crypto.randomUUID())); return id; }
+/** OpenAI takes a UUID as a host ID only in its URN form, and refuses a bare one. Early installs saved it bare. */
+export async function hostId() {
+  const saved = setting("chatgpt_host"), id = saved.startsWith("urn:") ? saved : `urn:uuid:${saved || crypto.randomUUID()}`;
+  if (id !== saved) await setSetting("chatgpt_host", id);
+  return id;
+}
 export const isLoopback = /^http:\/\/127\.0\.0\.1(:\d+)?$/.test(BASE_URL);
 export const hasWebsiteClient = !!(OPENAI_CLIENT_ID && OPENAI_CLIENT_SECRET);
 
@@ -111,11 +116,13 @@ async function fresh(): Promise<Credentials | undefined> {
 async function bearer() {
   const c = await fresh();
   if (c) return c.access_token;
-  const key = getSecret("openai_key");
+  const key = apiKey();
   if (key) return key;
   throw new Error("Connect ChatGPT in Settings to use AI.");
 }
-export const aiReady = () => !!(getSecret("chatgpt") || getSecret("openai_key"));
+/** Only something shaped like a key: a browser can fill this box with a saved password, which must never be sent anywhere. */
+export const apiKey = () => { const k = getSecret("openai_key"); return k?.startsWith("sk") ? k : ""; };
+export const aiReady = () => !!(getSecret("chatgpt") || apiKey());
 
 export async function listModels(): Promise<{ slug: string; name: string }[]> {
   const res = await fetch(`${API}/models`, { signal: AbortSignal.timeout(15_000), headers: { authorization: `Bearer ${await bearer()}` } });
@@ -126,7 +133,7 @@ export async function listModels(): Promise<{ slug: string; name: string }[]> {
 }
 async function model() {
   const chosen = setting("model");
-  if (chosen) return chosen;
+  if (chosen && !chosen.includes("@")) return chosen; // an email address here came from autofill
   const first = (await listModels())[0]?.slug;
   if (!first) throw new Error("Your ChatGPT account offers no models here. Pick one in Settings.");
   await setSetting("model", first);

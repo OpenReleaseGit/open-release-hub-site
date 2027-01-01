@@ -132,6 +132,18 @@ test("on a server, ChatGPT connects from a pasted address or an uploaded file", 
   expect(await upload(JSON.stringify({ ...good, host_id: "x" }))).toContain("different server"); expect(await upload(JSON.stringify({ ...good, scopes: [] }))).toContain("wasn't approved"); expect(gpt.connection()).toBeUndefined();
   expect(await upload(JSON.stringify(good))).toContain("ok="); expect(gpt.connection()!.refresh_token).toBe("rt1");
 });
+test("the host ID goes to OpenAI as a URN, and a bare one from an early install is carried over", async () => {
+  const sent = async () => new URL((await get("/admin/chatgpt/link")).headers.get("location")!).searchParams.get("ext_agent_host_id"), was = await sent(), bare = "1e886880-dc48-429d-bd41-6e4031fb77f2";
+  expect(was).toMatch(/^urn:uuid:[0-9a-f-]{36}$/); expect(await sent()).toBe(was);
+  await setSetting("chatgpt_host", bare); expect(await sent()).toBe(`urn:uuid:${bare}`); expect(await (await get("/admin/settings")).text()).not.toContain(` ${bare}`);
+  await setSetting("chatgpt_host", was!);
+});
+test("a password or email filled in by the browser isn't kept as a key, token or model", async () => {
+  const model = (await one("SELECT value FROM settings WHERE key='model'"))?.value, token = getSecret("github_token");
+  for (const [to, f] of [["ai", { openai_key: "my password" }], ["github", { github_token: "my password" }]] as const) expect((await post(`/admin/settings/${to}`, f)).headers.get("location")).toContain("err=");
+  await post("/admin/settings/ai", { voice: "" }); expect((await one("SELECT value FROM settings WHERE key='model'"))?.value).toBe(model); expect(getSecret("github_token")).toBe(token);
+  const c = getSecret("chatgpt")!; await setSecret("chatgpt", ""); await setSecret("openai_key", "my password"); expect(gpt.aiReady()).toBe(false); await expect(gpt.ask("x", "y")).rejects.toThrow("Connect ChatGPT"); await setSecret("openai_key", ""); await setSecret("chatgpt", c);
+});
 test("tokens refresh once, even when many requests need them", async () => {
   const c = gpt.connection()!; await setSecret("chatgpt", JSON.stringify({ ...c, expires_at: 0 })); refreshes = 0; answer = { a: 1 };
   await Promise.all([1, 2, 3].map(() => gpt.askJson("x", "y"))); expect(refreshes).toBe(1);
