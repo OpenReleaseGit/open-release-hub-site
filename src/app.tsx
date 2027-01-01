@@ -135,12 +135,19 @@ app.post(`${ADMIN}/login`, async c => {
 /* Sign in with ChatGPT. The attempt lives in memory and is tied to this browser by a cookie. */
 const attempts = new Map<string, gpt.Attempt>();
 async function begin(c: Context, purpose: "link" | "login", adminId?: number) {
-  const website = gpt.hasWebsiteClient && !gpt.isLoopback;
-  const { url, attempt } = gpt.beginAuth({ purpose, adminId, host: (await gpt.hostId()), redirect: gpt.redirectUri(), website, clientId: website ? OPENAI_CLIENT_ID : setting("chatgpt_client") || undefined });
+  const website = purpose === "login" && gpt.hasWebsiteClient && !gpt.isLoopback; // a website client can sign people in, but can't use their plan
+  const { url, attempt } = gpt.beginAuth({ purpose, adminId, host: (await gpt.hostId()), redirect: gpt.redirectUri(website), website, clientId: website ? OPENAI_CLIENT_ID : setting("chatgpt_client") || undefined });
   for (const [k, a] of attempts) if (Date.now() - a.at > 600_000) attempts.delete(k);
   attempts.set(attempt.state, attempt);
   c.header("set-cookie", `hub_oauth=${attempt.state}; HttpOnly; SameSite=Lax; Path=${gpt.CALLBACK_PATH}; Max-Age=600${SECURE ? "; Secure" : ""}`, { append: true });
   return c.redirect(url);
+}
+/** Keep a new ChatGPT connection, and remember which admin it belongs to. */
+async function keepGpt(s: auth.Session, cred: gpt.Credentials) {
+  await gpt.saveConnection(cred); await setSetting("chatgpt_client", cred.client_id);
+  await run("UPDATE admins SET chatgpt_sub=? WHERE id=?", cred.sub, s.admin.id);
+  await log(s.admin.email, `Connected ChatGPT${cred.email ? ` as ${cred.email}` : ""}`);
+  return "ChatGPT is connected.";
 }
 app.get(`${ADMIN}/chatgpt/login`, async c => ((await canGpt()) ? (await begin(c, "login")) : c.redirect(`${ADMIN}/login`)));
 app.get(gpt.CALLBACK_PATH, async c => {
@@ -157,10 +164,7 @@ app.get(gpt.CALLBACK_PATH, async c => {
     }
     const s = await auth.session(c);
     if (!s || s.admin.id !== a.adminId) return fail("Sign in again, then connect ChatGPT.");
-    await gpt.saveConnection(cred); await setSetting("chatgpt_client", cred.client_id);
-    await run("UPDATE admins SET chatgpt_sub=? WHERE id=?", cred.sub, s.admin.id);
-    await log(s.admin.email, `Connected ChatGPT${cred.email ? ` as ${cred.email}` : ""}`);
-    return back(c, `${ADMIN}/settings`, { ok: "ChatGPT is connected." });
+    return back(c, `${ADMIN}/settings`, { ok: await keepGpt(s, cred) });
   } catch (e) { return fail(errorText(e)); }
 });
 
@@ -360,8 +364,18 @@ app.post(`${ADMIN}/news/:id`, act(`${ADMIN}/news`, async c => {
 app.get(`${ADMIN}/activity`, c => html(c, <V.Activity x={x(c)} />));
 
 app.get(`${ADMIN}/settings`, async c => { if (!getSecret("github_hook")) await setSecret("github_hook", token(24)); const models = gpt.aiReady() ? await gpt.listModels().catch(() => []) : []; return html(c, <V.Settings x={x(c)} models={models} />); });
-app.get(`${ADMIN}/chatgpt/link`, async c => (gpt.isLoopback ? (await begin(c, "link", c.get("s").admin.id)) : back(c, `${ADMIN}/settings`, { err: "Use the steps below to connect a server." })));
-app.post(`${ADMIN}/chatgpt/import`, act(`${ADMIN}/settings`, async () => { if (!(await gpt.importFile())) throw new Error("There’s no chatgpt.json in the data folder yet."); return "ChatGPT is connected."; }));
+app.get(`${ADMIN}/chatgpt/link`, c => begin(c, "link", c.get("s").admin.id));
+app.post(`${ADMIN}/chatgpt/paste`, act(`${ADMIN}/settings`, async c => {
+  const q = gpt.pastedReply(s(c, "address")); if (!q) throw new Error("That isn’t the address from the end of the sign-in. It starts with http://127.0.0.1 and has “code=” in it.");
+  const state = q.get("state")!, a = attempts.get(state);
+  if (!a || a.purpose !== "link" || a.adminId !== c.get("s").admin.id) throw new Error("That sign-in expired. Start again.");
+  attempts.delete(state); return keepGpt(c.get("s"), await gpt.finishAuth(a, q, await gpt.hostId()));
+}));
+app.post(`${ADMIN}/chatgpt/upload`, act(`${ADMIN}/settings`, async c => {
+  const f = [c.get("form").file].flat()[0]; if (!(f instanceof File) || !f.size) throw new Error("Choose your chatgpt.json first.");
+  if (f.size > 100_000) throw new Error("That isn’t a chatgpt.json made by the connect command.");
+  return keepGpt(c.get("s"), await gpt.readFile(await f.text()));
+}));
 app.post(`${ADMIN}/chatgpt/disconnect`, act(`${ADMIN}/settings`, async c => { await gpt.disconnect(); await log(who(c), "Disconnected ChatGPT"); return "ChatGPT is disconnected."; }));
 const keep = async (c: Context<Env>, k: string) => { const v = s(c, k); if (v) await setSecret(k, v === "-" ? "" : v); };
 app.post(`${ADMIN}/settings/ai`, act(`${ADMIN}/settings`, async c => { await keep(c, "openai_key"); await setSetting("model", s(c, "model")); await setSetting("voice", s(c, "voice").slice(0, 1500)); if (["0.7", "0.8", "0.9", "0.95"].includes(s(c, "min_confidence"))) await setSetting("min_confidence", s(c, "min_confidence")); return "Saved."; }));

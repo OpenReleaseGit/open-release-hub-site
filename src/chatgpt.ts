@@ -2,17 +2,16 @@
  * Sign in with ChatGPT, OpenAI's open-source flow: the hub registers itself on first sign-in and
  * then runs AI requests on the admin's own ChatGPT plan. https://developers.openai.com/siwc
  *
- * OpenAI only returns to http://127.0.0.1 in this flow. On your own computer the button in
- * Settings works directly. For a server, run `bun run chatgpt:connect` at home and copy the file
- * over, which is OpenAI's documented route for self-hosted machines.
+ * OpenAI only returns to http://127.0.0.1 in this flow. On your own computer that is the hub, so the
+ * button in Settings does it all. On a server nothing answers there, so the admin pastes the address
+ * their browser ended on, and the server finishes the sign-in with the secrets it kept. The other way
+ * is OpenAI's documented one: sign in with `bun run chatgpt:connect` at home and upload the file.
  */
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
 import { getSecret, setSecret, setting, setSetting, log } from "./db.ts";
 import { token } from "./crypto.ts";
-import { BASE_URL, DATA_DIR, OPENAI_CLIENT_ID, OPENAI_CLIENT_SECRET, PORT } from "./config.ts";
+import { BASE_URL, OPENAI_CLIENT_ID, OPENAI_CLIENT_SECRET, PORT } from "./config.ts";
 
 const ISSUER = process.env.OPENAI_ISSUER ?? "https://auth.openai.com";
 const API = process.env.OPENAI_API ?? "https://api.openai.com/v1";
@@ -39,7 +38,7 @@ export function beginAuth(o: { purpose: "link" | "login"; host: string; clientId
   }
   return { url: `${ISSUER}/api/accounts/authorize?${q}`, attempt };
 }
-export const redirectUri = () => (hasWebsiteClient && !isLoopback ? BASE_URL : `http://127.0.0.1:${PORT}`) + CALLBACK_PATH;
+export const redirectUri = (website: boolean) => (website ? BASE_URL : `http://127.0.0.1:${PORT}`) + CALLBACK_PATH;
 
 export async function finishAuth(a: Attempt, query: URLSearchParams, host: string): Promise<Credentials> {
   if (query.get("error")) throw new Error(query.get("error") === "access_denied" ? "ChatGPT sign-in was cancelled." : `ChatGPT sign-in failed: ${query.get("error")}`);
@@ -73,15 +72,18 @@ export async function saveConnection(c: Credentials) {
   if (!c.scopes.includes(PLAN_SCOPE) || !c.access_token) throw new Error("ChatGPT sign-in worked, but using your plan wasn't approved. Connect again and allow it.");
   await setSecret("chatgpt", JSON.stringify(c)); await setSetting("chatgpt_error", "");
 }
-/** Pick up a credential file copied over from another computer, then remove the plain copy. */
-export async function importFile(): Promise<boolean> {
-  const path = join(DATA_DIR, "chatgpt.json");
-  if (!existsSync(path)) return false;
-  const c = JSON.parse(readFileSync(path, "utf8")) as Credentials;
-  if (c.host_id !== (await hostId())) throw new Error("That file was made for a different server. Run the connect command with the host ID shown here.");
-  await saveConnection(c); rmSync(path);
-  await log("ChatGPT", `Connected ${c.email ?? "a ChatGPT account"}`);
-  return true;
+/** The reply to a sign-in, from the address the browser ended on. Undefined when it isn't that address. */
+export function pastedReply(text: string): URLSearchParams | undefined {
+  const at = text.indexOf("?"), q = new URLSearchParams(at < 0 ? "" : text.slice(at + 1).split("#")[0]!.trim());
+  return q.get("state") && (q.get("code") || q.get("error")) ? q : undefined;
+}
+/** Read a chatgpt.json made by `bun run chatgpt:connect`. */
+export async function readFile(text: string): Promise<Credentials> {
+  let c: any; try { c = JSON.parse(text); } catch {}
+  const words = ["client_id", "host_id", "sub", "access_token", "refresh_token"];
+  if (!c || !words.every(k => c[k] && typeof c[k] === "string") || !Array.isArray(c.scopes) || typeof c.expires_at !== "number") throw new Error("That isn't a chatgpt.json made by the connect command.");
+  if (c.host_id !== (await hostId())) throw new Error("That file was made for a different server. Run the connect command shown here and upload the new file.");
+  return c;
 }
 export async function disconnect() {
   const c = connection();

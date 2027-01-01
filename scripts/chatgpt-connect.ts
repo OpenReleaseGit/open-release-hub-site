@@ -1,7 +1,7 @@
 /**
  * Connect ChatGPT for a hub that runs on a server.
  *   bun scripts/chatgpt-connect.ts --host-id <id from Settings> [--out chatgpt.json]
- * Then copy the file to the server's data folder over SSH. Self-contained: opens no database.
+ * Then upload the file in the hub, under Settings. Self-contained: opens no database.
  */
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { createHash, randomBytes } from "node:crypto";
@@ -29,7 +29,7 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: PORT, async fetch(req) {
     const scopes = String(t.scope ?? "").split(" ");
     if (!scopes.includes(PLAN)) throw new Error("Using your ChatGPT plan wasn't approved. Run the command again and allow it.");
     writeFileSync(out, JSON.stringify({ client_id: clientId, host_id: host, sub: payload.sub, email: payload.email, name: payload.name, scopes, access_token: t.access_token, refresh_token: t.refresh_token, id_token: t.id_token, expires_at: Date.now() + (t.expires_in ?? 3600) * 1000 }), { mode: 0o600 });
-    console.log(`\nConnected ${payload.email ?? ""}. Copy ${out} to the server's data folder, then delete it here:\n  scp ${out} you@server:/path/to/data/chatgpt.json && rm ${out}`);
+    console.log(`\nConnected ${payload.email ?? ""}. Upload ${out} in the hub under Settings, then delete it here.`);
     setTimeout(() => { server.stop(); process.exit(0); }, 300);
     return new Response("Connected. You can close this tab.");
   } catch (e) { console.error((e as Error).message); return new Response((e as Error).message, { status: 400 }); }
