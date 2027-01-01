@@ -1,0 +1,21 @@
+# Made for Dokploy. Choose this repo, add BASE_URL and DATABASE_URL, add your domain on port 4310. That's all.
+services:
+  hub:
+    build: .
+    restart: unless-stopped
+    environment:
+      BASE_URL: ${BASE_URL:?Set BASE_URL to the https address people will visit}
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL to the Internal Connection URL of your Postgres database}
+      TRUST_PROXY: "1"
+      # Everything below is optional. Left out, it is made up on first run and kept.
+      ADMIN_PATH: ${ADMIN_PATH:-}
+      APP_KEY: ${APP_KEY:-}
+      GITHUB_OWNER: ${GITHUB_OWNER:-OpenReleaseGit}
+    expose: ["4310"]
+    networks: [default, dokploy-network] # the second is where Dokploy keeps its databases
+    volumes: ["hub-data:/data"] # only the key that locks your saved tokens; the rest is in Postgres
+volumes:
+  hub-data:
+networks:
+  dokploy-network:
+    external: true

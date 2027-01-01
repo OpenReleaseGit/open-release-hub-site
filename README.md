@@ -1,6 +1,6 @@
 # OpenRelease Hub
 
-The OpenRelease website and the admin suite behind it. One Bun server and one SQLite file.
+The OpenRelease website and the admin suite behind it. One Bun server and a Postgres database.
 
 ## See it on your computer
 
@@ -13,23 +13,26 @@ bun run demo
 
 Open http://127.0.0.1:4310 for the site and http://127.0.0.1:4310/admin for the admin. The first time, use the setup code printed in the terminal to make your account.
 
-The preview fills itself with sample projects and news from `demo/` and sends nothing. The real site never reads that folder: its projects come only from GitHub and your approval, and its news from the feeds you choose.
+The preview fills itself with sample projects and news from `demo/` and sends nothing. It uses a SQLite file, so there's no database to install. The real site never reads that folder: its projects come only from GitHub and your approval, and its news from the feeds you choose.
 
 ## Put it online with Dokploy
 
-1. In Dokploy, make a project and add a **Compose** service.
-2. Choose `OpenReleaseGit/open-release-hub-site` and the `main` branch. Set the compose path to `./compose.yml`.
-3. Under **Environment**, add one line with your address:
+1. In a Dokploy project, create a **Postgres** database and deploy it. Copy its **Internal Connection URL**. An outside Postgres works too: use its address, with `?sslmode=require` at the end if it asks for TLS.
+2. Add a **Compose** service with `OpenReleaseGit/open-release-hub-site` and the `main` branch. Keep the compose path Dokploy fills in, `./docker-compose.yml`.
+3. Under **Environment**, add two lines:
 
    ```
    BASE_URL=https://your-domain.com
+   DATABASE_URL=postgresql://user:password@host:5432/name
    ```
 4. Point the domain at your server with a DNS A record. Then, under **Domains** (newer versions: **Settings, Networking, Domains**), add it for the service `hub` on port `4310`, with HTTPS on and Let's Encrypt as the certificate.
-5. Press **Deploy**, then open the logs. If you add or change a domain later, deploy again to apply it. They show your private admin address and a setup code.
+5. Press **Deploy**, then open the logs. They show your private admin address and a setup code. If you add or change a domain later, deploy again to apply it.
 
-Everything is kept in the `hub-data` volume, so new deploys don't touch it. Keys are made on first run and live there too: back up that one volume and you have it all.
+The tables are made on first start, and updated by later versions. If the database can't be reached, the site waits a minute, then stops with the reason in the log.
 
-It needs a server that stays on, because it syncs, posts and answers by itself. GitHub Pages can't run it. Without Dokploy, run `docker compose up -d --build` in this folder and point an HTTPS proxy at port 4310 of the container.
+**What to back up.** Everything is in Postgres, uploaded images included, except one key. That key locks your saved tokens, so a copy of the database alone doesn't give them away. It is made on first run and kept in the `hub-data` volume. To hold it yourself, set `APP_KEY` to a long random text before the first start. Lose the key and you only have to add your tokens and accounts again.
+
+It needs a server that stays on, because it syncs, posts and answers by itself, and only one copy should run on a database. GitHub Pages can't run it. Without Dokploy, run `docker network create dokploy-network`, fill in `.env`, run `docker compose up -d --build` in this folder and point an HTTPS proxy at port 4310 of the container.
 
 ## First ten minutes
 
@@ -41,7 +44,7 @@ It needs a server that stays on, because it syncs, posts and answers by itself. 
 
 ## Where the admin is
 
-The site and the admin are one app on one address. Visitors see no link to the admin, and `/admin` answers "not found". The address is made up on first run (something like `/door-3f9a1c…`), kept in the data folder and printed in the log each time the server starts. Set `ADMIN_PATH` to choose your own. Once you sign in, the site's menu shows you, and only you, an Admin link. The address only hides the door. What locks it is your password, the limit on wrong tries, and a private token on every form.
+The site and the admin are one app on one address. Visitors see no link to the admin, and `/admin` answers "not found". The address is made up on first run (something like `/door-3f9a1c…`), kept in the database and printed in the log each time the server starts. Set `ADMIN_PATH` to choose your own. Once you sign in, the site's menu shows you, and only you, an Admin link. The address only hides the door. What locks it is your password, the limit on wrong tries, and a private token on every form.
 
 ## How publishing works
 
@@ -127,5 +130,7 @@ bun run dev
 bun test
 bun run typecheck
 ```
+
+Without `DATABASE_URL`, all of these use SQLite. To run the tests on Postgres as well, point it at an empty database: `DATABASE_URL=postgresql://… bun test`. Queries live in one dialect that both understand (`src/db.ts`).
 
 Projects without images start as a small drawing in `src/glyphs.ts`. White parts become clear glass and lime parts become lime glass. Add one there and it works as an icon, a share image and a sculpture.

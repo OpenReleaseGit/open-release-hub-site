@@ -24,7 +24,7 @@ const jwks = createRemoteJWKSet(new URL(`${ISSUER}/.well-known/jwks.json`));
 export interface Credentials { client_id: string; host_id: string; sub: string; email?: string; name?: string; scopes: string[]; access_token: string; refresh_token: string; id_token: string; expires_at: number }
 export interface Attempt { state: string; nonce: string; verifier: string; redirect: string; clientId: string; purpose: "link" | "login"; at: number; adminId?: number }
 
-export function hostId() { let id = setting("chatgpt_host"); if (!id) setSetting("chatgpt_host", (id = crypto.randomUUID())); return id; }
+export async function hostId() { let id = setting("chatgpt_host"); if (!id) await setSetting("chatgpt_host", (id = crypto.randomUUID())); return id; }
 export const isLoopback = /^http:\/\/127\.0\.0\.1(:\d+)?$/.test(BASE_URL);
 export const hasWebsiteClient = !!(OPENAI_CLIENT_ID && OPENAI_CLIENT_SECRET);
 
@@ -69,23 +69,23 @@ async function tokenCall(body: URLSearchParams, headers: Record<string, string> 
 }
 
 export function connection(): Credentials | undefined { const s = getSecret("chatgpt"); return s ? JSON.parse(s) : undefined; }
-export function saveConnection(c: Credentials) {
+export async function saveConnection(c: Credentials) {
   if (!c.scopes.includes(PLAN_SCOPE) || !c.access_token) throw new Error("ChatGPT sign-in worked, but using your plan wasn't approved. Connect again and allow it.");
-  setSecret("chatgpt", JSON.stringify(c)); setSetting("chatgpt_error", "");
+  await setSecret("chatgpt", JSON.stringify(c)); await setSetting("chatgpt_error", "");
 }
 /** Pick up a credential file copied over from another computer, then remove the plain copy. */
-export function importFile(): boolean {
+export async function importFile(): Promise<boolean> {
   const path = join(DATA_DIR, "chatgpt.json");
   if (!existsSync(path)) return false;
   const c = JSON.parse(readFileSync(path, "utf8")) as Credentials;
-  if (c.host_id !== hostId()) throw new Error("That file was made for a different server. Run the connect command with the host ID shown here.");
-  saveConnection(c); rmSync(path);
-  log("ChatGPT", `Connected ${c.email ?? "a ChatGPT account"}`);
+  if (c.host_id !== (await hostId())) throw new Error("That file was made for a different server. Run the connect command with the host ID shown here.");
+  await saveConnection(c); rmSync(path);
+  await log("ChatGPT", `Connected ${c.email ?? "a ChatGPT account"}`);
   return true;
 }
 export async function disconnect() {
   const c = connection();
-  setSecret("chatgpt", "");
+  await setSecret("chatgpt", "");
   if (c?.refresh_token) await fetch(`${ISSUER}/api/accounts/oauth/revoke`, { method: "POST", signal: AbortSignal.timeout(10_000), body: new URLSearchParams({ token: c.refresh_token, token_type_hint: "refresh_token", client_id: c.client_id }) }).catch(() => {});
 }
 
@@ -98,10 +98,10 @@ async function fresh(): Promise<Credentials | undefined> {
     try {
       const t = await tokenCall(new URLSearchParams({ grant_type: "refresh_token", refresh_token: c.refresh_token, client_id: c.client_id, resource: RESOURCE }));
       const next = { ...c, access_token: t.access_token, refresh_token: t.refresh_token ?? c.refresh_token, id_token: t.id_token ?? c.id_token, expires_at: Date.now() + (t.expires_in ?? 3600) * 1000 };
-      setSecret("chatgpt", JSON.stringify(next));
+      await setSecret("chatgpt", JSON.stringify(next));
       return next;
     } catch (e) {
-      if (e instanceof AuthGone) { setSecret("chatgpt", ""); setSetting("chatgpt_error", e.message); log("ChatGPT", e.message, "error"); }
+      if (e instanceof AuthGone) { await setSecret("chatgpt", ""); await setSetting("chatgpt_error", e.message); await log("ChatGPT", e.message, "error"); }
       throw e;
     }
   })().finally(() => { refreshing = null; }));
@@ -127,7 +127,7 @@ async function model() {
   if (chosen) return chosen;
   const first = (await listModels())[0]?.slug;
   if (!first) throw new Error("Your ChatGPT account offers no models here. Pick one in Settings.");
-  setSetting("model", first);
+  await setSetting("model", first);
   return first;
 }
 const PLAN_ERRORS: Record<string, string> = {

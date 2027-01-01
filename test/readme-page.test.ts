@@ -6,7 +6,7 @@ import { join } from "node:path";
 process.env.DATA_DIR ??= mkdtempSync(join(tmpdir(), "hub-"));
 const { renderMarkdown } = await import("../src/markdown.ts");
 const { byId, downloadsFor } = await import("../src/projects.ts");
-const { run, now, setSetting } = await import("../src/db.ts");
+const { insert, run, now, setSetting } = await import("../src/db.ts");
 const p = { repo: "OpenReleaseGit/Kite", branch: "main", name: "Kite" } as any, md = (s: string) => renderMarkdown(s, p);
 
 test("a picture inside a link stays, and still links to the file", () => {
@@ -23,14 +23,14 @@ test("links to headings and to app files go where they say", () => {
   expect(html).toContain("/Kite/raw/main/apk/Kite.apk"); expect(html).toContain("/Kite/blob/main/docs/guide.md");
 });
 test("only known alignments get through", () => { expect(md('<div align="center;x" style="color:red" onclick="x()">hi</div>')).toContain("<div>hi</div>"); });
-test("the Download button never offers a release file that isn't there", () => {
+test("the Download button never offers a release file that isn't there", async () => {
   const url = "https://github.com/OpenReleaseGit/Kite/releases/latest/download/Kite.exe";
-  const id = Number(run("INSERT INTO projects(repo,slug,visibility,name,description,readme,updated_at) VALUES('OpenReleaseGit/Kite','kite-dl','public','Kite','',?,?)", `<a href="${url}">Get</a>`, now()).lastInsertRowid);
-  const first = () => downloadsFor(byId(id)!)[0]!;
-  expect(first().url).toBe(url);               // releases not read yet: take the README's word
-  setSetting(`releases_seen_${id}`, "1");
-  expect(first().kind).toBe("source");         // read, and the file isn't among them
-  run("UPDATE projects SET readme=? WHERE id=?", "[apk](https://github.com/OpenReleaseGit/Kite/blob/main/Kite.apk)", id);
-  expect(first().url).toBe("https://github.com/OpenReleaseGit/Kite/raw/main/Kite.apk");
-  run("DELETE FROM projects WHERE id=?", id);
+  const id = (await insert("INSERT INTO projects(repo,slug,visibility,name,description,readme,updated_at) VALUES('OpenReleaseGit/Kite','kite-dl','public','Kite','',?,?)", `<a href="${url}">Get</a>`, now()));
+  const first = async () => (await downloadsFor((await byId(id))!))[0]!;
+  expect((await first()).url).toBe(url);               // releases not read yet: take the README's word
+  await setSetting(`releases_seen_${id}`, "1");
+  expect((await first()).kind).toBe("source");         // read, and the file isn't among them
+  await run("UPDATE projects SET readme=? WHERE id=?", "[apk](https://github.com/OpenReleaseGit/Kite/blob/main/Kite.apk)", id);
+  expect((await first()).url).toBe("https://github.com/OpenReleaseGit/Kite/raw/main/Kite.apk");
+  await run("DELETE FROM projects WHERE id=?", id);
 });

@@ -1,5 +1,5 @@
 import { raw } from "hono/html";
-import { ADMIN } from "../config.ts";
+import { ADMIN } from "../door.ts";
 import { all, getSecret, one, setting } from "../db.ts";
 import { aiReady } from "../chatgpt.ts";
 import { byId } from "../projects.ts";
@@ -14,12 +14,12 @@ const Opt = ({ v, now, children }: { v: string | number; now: string | number; c
 const Pri = ({ n }: { n: number }) => (n ? <span class={`pri p${n}`}>{PRIORITIES[n]}</span> : <span class="mute">None</span>);
 const State = ({ i }: { i: Issue }) => <span class={`tag ${i.state}`}>{i.state === "open" ? "Open" : i.reason === "not_planned" ? "Closed, not planned" : "Closed"}</span>;
 
-export function Issues({ x, f }: { x: Ctx; f: Filter }) {
-  const { list, total } = listIssues(f), repos = byRepo(), n = unsorted(), last = Math.max(1, Math.ceil(total / PAGE)), filtered = !!(f.q || f.repo || f.priority || f.stage);
+export async function Issues({ x, f }: { x: Ctx; f: Filter }) {
+  const { list, total } = await listIssues(f), repos = await byRepo(), n = await unsorted(), last = Math.max(1, Math.ceil(total / PAGE)), filtered = !!(f.q || f.repo || f.priority || f.stage);
   return <Shell x={x} title="Issues" wide action={<>{n ? <F x={x} to={`${ADMIN}/issues/sort`}><button disabled={!aiReady()} title={aiReady() ? undefined : "Connect ChatGPT in Settings first"} data-busy="Sorting…">Sort {Math.min(n, 25)} new with AI</button></F> : null}<F x={x} to={`${ADMIN}/issues/sync`}><button data-busy="Syncing…">Sync</button></F><a class="b go" href={`${ADMIN}/issues/new`}>New issue</a></>}
     lede={<>Issues, feature requests and pull requests from all your repos. Last synced: <When t={setting("last_sync")} /></>}>
     {getSecret("github_token") ? null : <p class="note">No GitHub token yet, so only public repos can load and nothing can be changed. <a href={`${ADMIN}/settings#github`}>Add one in Settings</a>.</p>}
-    <nav class="tabs" aria-label="Views">{Object.entries(VIEWS).map(([k, [name]]) => <a href={url(link(f, { view: k }))} aria-current={f.view === k ? "page" : undefined}>{name}<span class="n">{tally(k)}</span></a>)}</nav>
+    <nav class="tabs" aria-label="Views">{(await Promise.all(Object.entries(VIEWS).map(async ([k, [name]]) => ({ k, name, n: await tally(k) })))).map(({ k, name, n }) => <a href={url(link(f, { view: k }))} aria-current={f.view === k ? "page" : undefined}>{name}<span class="n">{n}</span></a>)}</nav>
     <form class="filters" method="get" action={`${ADMIN}/issues`} data-auto>{f.view !== "open" ? <input type="hidden" name="view" value={f.view} /> : null}
       <input type="search" name="q" value={f.q} placeholder="Search title, text, label, person or #12" aria-label="Search issues" />
       <select name="repo" aria-label="Repo"><option value="">All repos</option>{repos.map(r => <Opt v={r.id} now={f.repo}>{r.name} ({r.open})</Opt>)}</select>
@@ -38,8 +38,8 @@ export function Issues({ x, f }: { x: Ctx; f: Filter }) {
     {repos.length && !filtered && f.view === "open" ? <><h2>By repo</h2><div class="wrap"><table class="grid"><thead><tr><th>Repo</th><th class="num">Open</th><th class="num">Bugs</th><th class="num">Feature requests</th><th class="num">Pull requests</th><th class="num">Needs an answer</th><th>Last activity</th></tr></thead><tbody>{repos.map(r => <tr><td><a href={url(`repo=${r.id}`)}>{r.name}</a></td><td class="num">{r.open}</td><td class="num">{r.bugs || ""}</td><td class="num">{r.features || ""}</td><td class="num">{r.prs || ""}</td><td class="num">{r.cold || ""}</td><td class="nw"><When t={r.at} /></td></tr>)}</tbody></table></div></> : null}
   </Shell>;
 }
-export function IssueView({ x, i, talk, trouble, draft, pr }: { x: Ctx; i: Issue; pr?: Pull | null; talk: Comment[]; trouble?: string; draft?: string }) {
-  const p = byId(i.project_id)!, to = `${ADMIN}/issues/${i.id}`, md = (t: string) => raw(renderMarkdown(t || "*No description.*", p)), twins = (i.ai?.twins ?? []).map(n => one("SELECT id,number,title FROM issues WHERE project_id=? AND number=?", i.project_id, n)).filter(t => !!t);
+export async function IssueView({ x, i, talk, trouble, draft, pr }: { x: Ctx; i: Issue; pr?: Pull | null; talk: Comment[]; trouble?: string; draft?: string }) {
+  const p = (await byId(i.project_id))!, to = `${ADMIN}/issues/${i.id}`, md = (t: string) => raw(renderMarkdown(t || "*No description.*", p)), twins = (await Promise.all((i.ai?.twins ?? []).map(n => one("SELECT id,number,title FROM issues WHERE project_id=? AND number=?", i.project_id, n)))).filter(t => !!t);
   const Say = ({ who, at, assoc, text }: { who: string; at: string; assoc: string; text: string }) => <article class="say"><header><b>{who}</b>{["OWNER", "MEMBER", "COLLABORATOR"].includes(assoc) ? <span class="tag">Team</span> : null}<When t={at} /></header><div class="doc">{md(text)}</div></article>;
   return <Shell x={x} title={i.title} wide action={i.url ? <a class="b" href={i.url} rel="noopener" target="_blank">Open on GitHub</a> : null} lede={<><a href={`${ADMIN}/issues`}>Issues</a> / <a href={url(`repo=${i.project_id}`)}>{i.name}</a> / #{i.number} <State i={i} /></>}>
     <div class="cols split"><div>
@@ -54,8 +54,8 @@ export function IssueView({ x, i, talk, trouble, draft, pr }: { x: Ctx; i: Issue
         <div class="row gap">{i.state === "open" ? <><F x={x} to={`${to}/state`}><input type="hidden" name="how" value="completed" /><button>Close as done</button></F>{i.kind === "pr" ? null : <F x={x} to={`${to}/state`}><input type="hidden" name="how" value="not_planned" /><button>Not planned</button></F>}</> : <F x={x} to={`${to}/state`}><input type="hidden" name="how" value="open" /><button>Reopen</button></F>}</div></section>
     </div></div></Shell>;
 }
-export function NewIssue({ x, repo, v = {} }: { x: Ctx; repo: number; v?: Record<string, string> }) {
-  const list = all("SELECT id,name FROM projects WHERE missing=0 AND archived=0 AND fork=0 ORDER BY name COLLATE NOCASE");
+export async function NewIssue({ x, repo, v = {} }: { x: Ctx; repo: number; v?: Record<string, string> }) {
+  const list = await all("SELECT id,name FROM projects WHERE missing=0 AND archived=0 AND fork=0 ORDER BY lower(name)");
   return <Shell x={x} title="New issue" lede={<><a href={`${ADMIN}/issues`}>Issues</a> / New. It’s created on GitHub. In a public repo, anyone can read it.</>}><F x={x} to={`${ADMIN}/issues/new`}><div class="pair"><label>Repo<select name="repo" required><option value="">Choose…</option>{list.map(p => <Opt v={p.id} now={repo}>{p.name}</Opt>)}</select></label><label>Type<select name="kind">{Object.entries(KINDS).filter(([k]) => k !== "pr").map(([k, n]) => <Opt v={k} now={v.kind ?? "bug"}>{n}</Opt>)}</select></label><label>Priority<select name="priority">{PRIORITIES.map((n, k) => <Opt v={k} now={v.priority ?? 0}>{n}</Opt>)}</select></label></div>
     <label>Title<input name="title" required maxlength={256} value={v.title} /></label><label>Details<small>Markdown works</small><textarea name="body" rows={10}>{v.body ?? ""}</textarea></label><label>GitHub labels<small>Separate with commas. Optional.</small><input name="labels" value={v.labels} /></label><button class="go" data-busy="Creating…">Create on GitHub</button></F></Shell>;
 }

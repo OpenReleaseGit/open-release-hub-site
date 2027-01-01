@@ -1,16 +1,1 @@
-# Made for Dokploy: choose this repo, add BASE_URL, add your domain on port 4310. That's all.
-services:
-  hub:
-    build: .
-    restart: unless-stopped
-    environment:
-      BASE_URL: ${BASE_URL:?Set BASE_URL to the https address people will visit}
-      TRUST_PROXY: "1"
-      # Everything below is optional. Left out, it is made up on first run and kept in the volume.
-      ADMIN_PATH: ${ADMIN_PATH:-}
-      APP_KEY: ${APP_KEY:-}
-      GITHUB_OWNER: ${GITHUB_OWNER:-OpenReleaseGit}
-    expose: ["4310"]
-    volumes: ["hub-data:/data"]
-volumes:
-  hub-data:
+docker-compose.yml

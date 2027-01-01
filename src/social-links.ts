@@ -20,8 +20,8 @@ export const NETWORKS: { id: string; name: string; icon: string }[] = [
 function saved(): Record<string, string> { try { return JSON.parse(setting("social", "{}")); } catch { return {}; } }
 export const addressOf = (id: string) => saved()[id] ?? (id === "github" ? `https://github.com/${GITHUB_OWNER}` : "");
 export const socialLinks = () => NETWORKS.map(n => ({ ...n, url: addressOf(n.id) })).filter(n => n.url);
-export function saveSocial(get: (id: string) => string) {
+export async function saveSocial(get: (id: string) => string) {
   const out: Record<string, string> = {};
   for (const n of NETWORKS) { let v = get(n.id); if (v && !/^[a-z]+:/i.test(v)) v = `https://${v}`; if (v) { let u: URL | undefined; try { u = new URL(v); } catch {} if (u?.protocol !== "https:" || !u.hostname.includes(".")) throw new Error(`The ${n.name} link needs to be a full web address. Nothing was saved.`); v = u.href; } out[n.id] = v; }
-  setSetting("social", JSON.stringify(out));
+  await setSetting("social", JSON.stringify(out));
 }

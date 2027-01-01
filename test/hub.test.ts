@@ -1,3 +1,4 @@
+// Runs on SQLite. Set DATABASE_URL to an empty Postgres database to run the same tests there.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -65,25 +66,25 @@ beforeAll(async () => {
   expect((await post("/admin/setup", { setup: "wrong", email: "a@b.co", password: "long enough password" })).status).toBe(400);
   const r = await post("/admin/setup", { setup: "code", email: "a@b.co", password: "long enough password" });
   expect(r.status).toBe(303); cookie = r.headers.get("set-cookie")!.split(";")[0]!;
-  csrf = one("SELECT csrf FROM sessions")!.csrf;
+  csrf = (await one("SELECT csrf FROM sessions"))!.csrf;
   repos = [repo(1, "Alpha"), repo(2, "Secret", { private: true, visibility: "private" }), repo(3, "Forked", { fork: true })];
   await syncGitHub();
 });
 
 test("nothing reaches the site without approval", async () => {
-  expect(all("SELECT * FROM projects").length).toBe(3);
+  expect((await all("SELECT * FROM projects")).length).toBe(3);
   for (const p of ["/projects/alpha", "/projects/secret", "/get/alpha/0", "/og/alpha.jpg"]) expect((await get(p)).status).toBe(404);
   for (const p of ["/", "/projects", "/news", "/about", "/lab", "/sitemap.xml", "/feed.xml", "/llms.txt"]) expect(await (await get(p)).text()).not.toMatch(/alpha|secret/i);
 });
 test("private repos and forks can't be approved", async () => {
-  for (const n of ["Secret", "Forked"]) { const id = one("SELECT id FROM projects WHERE name=?", n)!.id; const r = await post(`/admin/projects/${id}/approve`, {}); expect(r.headers.get("location")).toContain("err="); expect(one("SELECT approved FROM projects WHERE id=?", id)!.approved).toBe(0); }
+  for (const n of ["Secret", "Forked"]) { const id = (await one("SELECT id FROM projects WHERE name=?", n))!.id; const r = await post(`/admin/projects/${id}/approve`, {}); expect(r.headers.get("location")).toContain("err="); expect((await one("SELECT approved FROM projects WHERE id=?", id))!.approved).toBe(0); }
 });
 test("approved projects go live, with the README made safe", async () => {
   const r = await post("/admin/projects/1/approve", {}); expect(r.headers.get("location")).toContain("ok=");
   const page = await (await get("/projects/alpha")).text();
   expect(page).not.toContain("alert(1)"); expect(page).toContain("application/ld+json");
   expect((await get("/get/alpha/0")).headers.get("location")).toContain("Alpha.exe");
-  expect(one("SELECT count FROM downloads")!.count).toBe(1);
+  expect((await one("SELECT count FROM downloads"))!.count).toBe(1);
   expect((await get("/og/alpha.jpg")).headers.get("content-type")).toBe("image/jpeg");
 });
 test("going private takes a project down, and public again needs a new approval", async () => {
@@ -108,14 +109,14 @@ test("ChatGPT sign-in connects, checks the token and signs in later", async () =
   expect((await app.request(`/auth/callback?code=c&state=${state}&client_id=oaiapp_1`)).headers.get("location")).toContain("err="); // another browser
   const ok = await get(`/auth/callback?code=c&state=${state}&client_id=oaiapp_1`, { cookie: `${cookie}; ${oc}` });
   expect(ok.headers.get("location")).toContain("ok="); expect(tokenForm.client_id).toBe("oaiapp_1"); expect(tokenForm.code_verifier).toBeTruthy();
-  expect(one("SELECT value FROM secrets WHERE key='chatgpt'")!.value).not.toContain("rt1"); // encrypted at rest
+  expect((await one("SELECT value FROM secrets WHERE key='chatgpt'"))!.value).not.toContain("rt1"); // encrypted at rest
   const l = await app.request("/admin/chatgpt/login"), lq = new URL(l.headers.get("location")!).searchParams; nonce = lq.get("nonce")!;
   expect(lq.get("client_id")).toBe("oaiapp_1");
   const back = await app.request(`/auth/callback?code=c&state=${lq.get("state")}`, { headers: { cookie: l.headers.get("set-cookie")!.split(";")[0]! } });
   expect(back.headers.get("location")).toBe("/admin"); expect(back.headers.get("set-cookie")).toContain("hub=");
 });
 test("tokens refresh once, even when many requests need them", async () => {
-  const c = gpt.connection()!; setSecret("chatgpt", JSON.stringify({ ...c, expires_at: 0 })); refreshes = 0; answer = { a: 1 };
+  const c = gpt.connection()!; await setSecret("chatgpt", JSON.stringify({ ...c, expires_at: 0 })); refreshes = 0; answer = { a: 1 };
   await Promise.all([1, 2, 3].map(() => gpt.askJson("x", "y"))); expect(refreshes).toBe(1);
   expect(lastAsk.auth).toBe("Bearer at2"); expect(lastAsk.body).toMatchObject({ store: false, stream: true, model: "gpt-x" }); expect(gpt.connection()!.refresh_token).toBe("rt2");
 });
@@ -127,11 +128,11 @@ test("AI page drafts wait for a person", async () => {
 const mention = (id: string, text: string, who = id) => ({ id, created_at: new Date(Date.now() + 1000).toISOString(), account: { id: who, acct: who }, status: { id: `s${id}`, content: `<p>${text}</p>`, url: "https://m.example/x", visibility: "public" } });
 test("automatic replies go out only when safe and sure", async () => {
   await post("/admin/channels/connect/mastodon", { server: base, token: "t" });
-  const ch = () => one("SELECT * FROM channels")!; expect(ch().label).toBe("@openrelease"); expect(ch().creds).not.toContain('"t"');
-  const go = async (m: any, a: any) => { answer = a; mentions = [m]; await bot.pollChannel(ch()); const i = one("SELECT * FROM inbox WHERE remote_id=?", m.status.id)!; await bot.triage(i.id); return one("SELECT * FROM inbox WHERE id=?", i.id)!; };
+  const ch = async () => (await one("SELECT * FROM channels"))!; expect((await ch()).label).toBe("@openrelease"); expect((await ch()).creds).not.toContain('"t"');
+  const go = async (m: any, a: any) => { answer = a; mentions = [m]; await bot.pollChannel((await ch())); const i = (await one("SELECT * FROM inbox WHERE remote_id=?", m.status.id))!; await bot.triage(i.id); return (await one("SELECT * FROM inbox WHERE id=?", i.id))!; };
   const good = { intent: "question", risk: "none", confidence: .95, reply: "Yes, on Windows." };
   expect((await go(mention("1", "Does it run on Windows?"), good)).status).toBe("waiting"); // drafts by default
-  run("UPDATE channels SET reply_mode='auto'");
+  await run("UPDATE channels SET reply_mode='auto'");
   expect((await go(mention("2", "Does Alpha run on Windows?"), good)).status).toBe("replied"); expect(posts.at(-1)).toMatchObject({ status: "@2 Yes, on Windows.", in_reply_to_id: "s2" });
   const sent = posts.length;
   for (const [id, text, a, why] of [["3", "hi", { ...good, confidence: .4 }, "sure"], ["4", "hi", { ...good, risk: "complaint" }, "complaint"], ["5", "I will sue you", good, "sensitive"], ["6", "hi", { ...good, reply: "See evil.com/x" }, "link"], ["7", "hi", { ...good, reply: "See https://github.com/OpenReleaseGitEvil/x" }, "link"]] as const) {
@@ -139,26 +140,26 @@ test("automatic replies go out only when safe and sure", async () => {
   }
   expect(posts.length).toBe(sent);
   expect(bot.linksAllowed("https://github.com/OpenReleaseGit/Alpha and http://127.0.0.1:4310/projects/alpha")).toBe(true);
-  expect(bot.holdReason({ ...ch(), platform: "x" }, { body: "hi", author_id: "z" }, good)).toContain("X requires");
-  run("UPDATE channels SET daily_replies=1"); expect((await go(mention("8", "hello"), good)).reason).toContain("limit"); run("UPDATE channels SET daily_replies=30");
-  setSetting("autopilot", "0"); expect((await go(mention("9", "hello"), good)).reason).toContain("paused"); setSetting("autopilot", "1");
+  expect(await bot.holdReason({ ...(await ch()), platform: "x" }, { body: "hi", author_id: "z" }, good)).toContain("X requires");
+  await run("UPDATE channels SET daily_replies=1"); expect((await go(mention("8", "hello"), good)).reason).toContain("limit"); await run("UPDATE channels SET daily_replies=30");
+  await setSetting("autopilot", "0"); expect((await go(mention("9", "hello"), good)).reason).toContain("paused"); await setSetting("autopilot", "1");
   await post("/admin/rules", { words: "price", action: "reply", text: "Hi {name}, it's free." }); expect((await go(mention("10", "What's the price?"), {})).reply).toBe("Hi 10, it's free.");
   expect(JSON.stringify(lastAsk.body)).not.toMatch(/Secret/);
 });
 test("a post is never sent twice", async () => {
-  await post("/admin/posts", { body: "Hello", channel: String(one("SELECT id FROM channels")!.id), project: "1", due: new Date(Date.now() - 1000).toISOString(), how: "manual" });
-  const id = one("SELECT id FROM posts")!.id, n = posts.length;
+  await post("/admin/posts", { body: "Hello", channel: String((await one("SELECT id FROM channels"))!.id), project: "1", due: new Date(Date.now() - 1000).toISOString(), how: "manual" });
+  const id = (await one("SELECT id FROM posts"))!.id, n = posts.length;
   await Promise.all([bot.publishPost(id), bot.publishPost(id), bot.publishPost(id)]); expect(posts.length).toBe(n + 1); expect(posts.at(-1).status).toContain("/projects/alpha");
-  run("UPDATE posts SET status='scheduled' WHERE id=?", id); failNext = "500"; await bot.publishPost(id);
-  expect(one("SELECT status FROM posts WHERE id=?", id)!.status).toBe("check"); await bot.publishPost(id); expect(posts.length).toBe(n + 1);
+  await run("UPDATE posts SET status='scheduled' WHERE id=?", id); failNext = "500"; await bot.publishPost(id);
+  expect((await one("SELECT status FROM posts WHERE id=?", id))!.status).toBe("check"); await bot.publishPost(id); expect(posts.length).toBe(n + 1);
 });
 test("new versions become drafts, old ones don't", async () => {
-  await bot.announceReleases(); expect(all("SELECT 1 FROM posts WHERE source='release'").length).toBe(0);
+  await bot.announceReleases(); expect((await all("SELECT 1 FROM posts WHERE source='release'")).length).toBe(0);
   repos[0] = { ...repo(1, "Alpha"), pushed_at: "2026-02-02T00:00:00Z", extra: true }; await syncGitHub(); await bot.announceReleases(); await bot.announceReleases();
-  const r = all("SELECT status FROM posts WHERE source='release'"); expect(r.length).toBe(1); expect(r[0]!.status).toBe("draft");
+  const r = (await all("SELECT status FROM posts WHERE source='release'")); expect(r.length).toBe(1); expect(r[0]!.status).toBe("draft");
 });
 test("an expired ChatGPT connection is cleared and explained", async () => {
-  setSecret("chatgpt", JSON.stringify({ ...gpt.connection()!, expires_at: 0 })); badRefresh = true;
+  await setSecret("chatgpt", JSON.stringify({ ...gpt.connection()!, expires_at: 0 })); badRefresh = true;
   await expect(gpt.ask("x", "y")).rejects.toThrow("expired"); expect(getSecret("chatgpt")).toBe("");
 });
 test("signatures match known values", () => {
@@ -171,22 +172,22 @@ test("news is drafted from sources, stays private until published, and says how 
   const xml = `<rss><channel><item><title><![CDATA[Model <b>X</b> &amp; friends]]></title><link>https://a.example/x</link><pubDate>${new Date().toUTCString()}</pubDate><description>&lt;p&gt;Big &lt;script&gt;alert(1)&lt;/script&gt;news&lt;/p&gt;</description></item><item><title>No link</title></item></channel></rss>`;
   expect(news.parseFeed(xml)).toMatchObject([{ title: "Model X & friends", url: "https://a.example/x", excerpt: "Big news" }]);
   expect(news.parseFeed(`<feed><entry><title>T</title><link rel="self" href="https://a.example/self"/><link rel="alternate" href="https://a.example/t"/><updated>2026-01-01T00:00:00Z</updated></entry></feed>`)[0]!.url).toBe("https://a.example/t");
-  feed = xml; run("DELETE FROM feeds"); setSetting("feeds_ready", "1"); run("INSERT INTO feeds(name,url) VALUES('Test',?)", `${base}/feed`); expect(await news.readFeeds()).toBe(1); expect(await news.readFeeds()).toBe(0);
-  setSecret("openai_key", "sk"); const id = one("SELECT rowid id FROM feed_items")!.id, body = "A long enough paragraph about the model. ".repeat(5);
+  feed = xml; await run("DELETE FROM feeds"); await setSetting("feeds_ready", "1"); await run("INSERT INTO feeds(name,url) VALUES('Test',?)", `${base}/feed`); expect(await news.readFeeds()).toBe(1); expect(await news.readFeeds()).toBe(0);
+  await setSecret("openai_key", "sk"); const id = 1, body = "A long enough paragraph about the model. ".repeat(5);
   answer = { stories: [{ items: [999], title: "Invented", body }, { items: [id], title: "Model X is <i>out</i>", dek: "It is.", body, why: "Try it.", topic: "Open models" }] };
-  expect(await news.writeNews(2)).toBe(1); expect(one("SELECT count(*) n FROM articles")!.n).toBe(1); // no source, no story
+  expect(await news.writeNews(2)).toBe(1); expect((await one("SELECT count(*) n FROM articles"))!.n).toBe(1); // no source, no story
   for (const p of ["/news", "/sitemap.xml", "/news/feed.xml", "/llms.txt"]) expect(await (await get(p)).text()).not.toContain("Model X");
-  const a = news.allNews()[0]!; expect((await get(`/news/${a.slug}`)).status).toBe(404); expect((await get(`/admin/news/${a.id}/preview`)).status).toBe(200);
+  const a = (await news.allNews())[0]!; expect((await get(`/news/${a.slug}`)).status).toBe(404); expect((await get(`/admin/news/${a.id}/preview`)).status).toBe(200);
   await post(`/admin/news/${a.id}`, { do: "publish", title: a.title, dek: a.dek, body: a.body, why: a.why, topic: a.topic }); const page = await (await get(`/news/${a.slug}`)).text();
   expect(page).toContain("approved by a person"); expect(page).toContain("https://a.example/x"); expect(page).not.toContain("<i>out</i>"); expect((await get(`/og/news-${a.slug}.jpg`)).headers.get("content-type")).toBe("image/jpeg");
-  await post(`/admin/news/${a.id}`, { do: "hide" }); expect((await get(`/news/${a.slug}`)).status).toBe(404); setSecret("openai_key", "");
+  await post(`/admin/news/${a.id}`, { do: "hide" }); expect((await get(`/news/${a.slug}`)).status).toBe(404); await setSecret("openai_key", "");
 });
 test("artwork stays private until its project is live, and only real images get in", async () => {
-  const png = new Uint8Array(await Bun.file(new URL("../public/icon-512.png", import.meta.url)).arrayBuffer()), to = one("SELECT id FROM projects WHERE name='Secret'")!.id;
+  const png = new Uint8Array(await Bun.file(new URL("../public/icon-512.png", import.meta.url)).arrayBuffer()), to = (await one("SELECT id FROM projects WHERE name='Secret'"))!.id;
   const send = (id: number, body: BlobPart, name: string, h = {}) => { const f = new FormData(); f.set("_csrf", csrf); f.set("art", new File([body], name)); return app.request(`/admin/projects/${id}/art`, { method: "POST", headers: { cookie, ...h }, body: f }); };
   expect((await send(to, "<svg onload=alert(1)>".padEnd(200), "a.png")).headers.get("location")).toContain("err="); expect((await send(to, png, "../../x.svg")).headers.get("location")).toContain("ok=");
   expect((await app.request(`/admin/projects/${to}/art`, { method: "POST", body: new FormData() })).status).toBe(302);
-  const { f, w } = JSON.parse(one("SELECT art FROM projects WHERE id=?", to)!.art)[0]; expect(f).toMatch(/^[a-f0-9]{24}\.png$/); expect(w).toBe(512);
+  const { f, w } = JSON.parse((await one("SELECT art FROM projects WHERE id=?", to))!.art)[0]; expect(f).toMatch(/^[a-f0-9]{24}\.png$/); expect(w).toBe(512);
   expect((await app.request(`/art/${f}`)).status).toBe(404); expect((await get(`/art/${f}`)).headers.get("cache-control")).toContain("no-store");
   await post("/admin/projects/1/approve", {}); await send(1, png, "same.png"); expect((await app.request(`/art/${f}`)).headers.get("content-type")).toBe("image/png"); expect(await (await get("/projects")).text()).toContain(`/art/${f}`);
   await post(`/admin/projects/1/art/${f}`, { do: "remove" }); expect((await app.request(`/art/${f}`)).status).toBe(404); expect((await get(`/art/${f}`)).status).toBe(200); // the other project still has it
@@ -197,35 +198,35 @@ test("social links reach the footer and must be real addresses", async () => {
   const p = await (await get("/projects")).text(); expect(p).toContain('href="https://x.com/someone"'); expect(p).not.toContain("Instagram");
 });
 test("the admin address is made up on first run and nothing public gives it away", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "hub-")), code = `const { app } = await import("./src/app.tsx"); const { ADMIN } = await import("./src/config.ts"); const t = async p => { const r = await app.request(p); return [r.status, (await r.text()).includes(ADMIN)]; }; console.log(JSON.stringify([ADMIN, await t("/admin"), await t("/admin/login"), await t(ADMIN + "/setup"), await t("/"), await t("/robots.txt"), await t("/projects"), await t("/sitemap.xml")]));`;
+  const dir = mkdtempSync(join(tmpdir(), "hub-")), code = `const { app } = await import("./src/app.tsx"); const { ADMIN } = await import("./src/door.ts"); const t = async p => { const r = await app.request(p); return [r.status, (await r.text()).includes(ADMIN)]; }; console.log(JSON.stringify([ADMIN, await t("/admin"), await t("/admin/login"), await t(ADMIN + "/setup"), await t("/"), await t("/robots.txt"), await t("/projects"), await t("/sitemap.xml")]));`;
   const run = () => JSON.parse(Bun.spawnSync(["bun", "-e", code], { cwd: join(import.meta.dir, ".."), env: { ...process.env, DATA_DIR: dir, ADMIN_PATH: "", DEMO: "" } }).stdout.toString()), [a, ...r] = run();
-  expect(a).toMatch(/^\/door-[a-f0-9]{12}$/); expect(r[0][0]).toBe(404); expect(r[1][0]).toBe(404); expect(r[2][0]).toBe(200); for (const q of r.slice(3)) expect(q).toEqual([200, false]); expect(run()[0]).toBe(a);
+  expect(a).toMatch(/^\/door-[a-f0-9]{12}$/); expect(r[0][0]).toBe(404); expect(r[1][0]).toBe(404); expect(r[2][0]).toBe(process.env.DATABASE_URL ? 302 : 200); for (const q of r.slice(3)) expect(q).toEqual([200, false]); expect(run()[0]).toBe(a);
 });
 test("issues from every repo land in one private list and change on GitHub only when asked", async () => {
-  const at = (id: number) => one("SELECT * FROM issues WHERE id=?", id)!;
+  const at = async (id: number) => (await one("SELECT * FROM issues WHERE id=?", id))!;
   issues = [issue(501, "Alpha", "Crash on start"), issue(502, "Secret", "Please add dark mode", { labels: [{ name: "enhancement" }] }), issue(503, "Alpha", "Fix typo", { pull_request: {} }), issue(504, "Alpha", "Old one", { state: "closed" })];
-  setSecret("github_token", "tok"); run("DELETE FROM settings WHERE key LIKE 'issues_seen_%'"); await syncGitHub(); expect([501, 502, 503].map(i => at(i).kind)).toEqual(["bug", "feature", "pr"]); expect(at(504).state).toBe("closed");
+  await setSecret("github_token", "tok"); for (const p of await all("SELECT id FROM projects")) await setSetting(`issues_seen_${p.id}`, ""); await syncGitHub(); expect(await Promise.all([501, 502, 503].map(async i => (await at(i)).kind))).toEqual(["bug", "feature", "pr"]); expect((await at(504)).state).toBe("closed");
   const list = await (await get("/admin/issues")).text(); expect(list).toContain("Crash on start"); expect(list).toContain("Please add dark mode"); expect(await (await get("/admin/issues?view=feature")).text()).not.toContain("Crash on start"); expect(await (await get("/admin/issues?q=dark&sort=nope&repo=x")).text()).toContain("dark mode");
   expect((await app.request("/admin/issues")).status).toBe(302); for (const p of ["/", "/projects", "/sitemap.xml", "/llms.txt"]) expect(await (await app.request(p)).text()).not.toContain("dark mode");
-  await post("/admin/issues/501/track", { kind: "question", priority: "1", stage: "doing", note: "mine" }); expect(wrote).toHaveLength(0); issues[0].title = "Crash on start 2"; await syncGitHub(); expect(at(501)).toMatchObject({ title: "Crash on start 2", kind: "question", priority: 1, stage: "doing", note: "mine" });
+  await post("/admin/issues/501/track", { kind: "question", priority: "1", stage: "doing", note: "mine" }); expect(wrote).toHaveLength(0); issues[0].title = "Crash on start 2"; await syncGitHub(); expect((await at(501))).toMatchObject({ title: "Crash on start 2", kind: "question", priority: 1, stage: "doing", note: "mine" });
   issues[0].comments = 1; await syncGitHub(); const page = await (await get("/admin/issues/501")).text(); expect(page).toContain("me too"); expect(page).not.toContain("<script>alert(2)"); expect(page).not.toContain("onerror");
-  await post("/admin/issues/501/reply", { text: "Thanks", do: "completed" }); expect(wrote.map(w => w.slice(0, 3))).toEqual([["POST", "/repos/OpenReleaseGit/Alpha/issues/501/comments", { body: "Thanks" }], ["PATCH", "/repos/OpenReleaseGit/Alpha/issues/501", { state: "closed", state_reason: "completed" }]]); expect(at(501).state).toBe("closed"); expect(wrote[0][3]).toBe("Bearer tok");
-  denied = true; const no = await post("/admin/issues/502/reply", { text: "keep these words" }); expect(no.status).toBe(400); const body = await no.text(); expect(body).toContain("Read and write"); expect(body).toContain("keep these words"); expect(at(502).state).toBe("open"); denied = false;
-  expect((await post("/admin/issues/bulk", { id: "502", what: "priority:2", from: "view=feature" })).headers.get("location")).toContain("view=feature"); expect(at(502).priority).toBe(2); expect((await post("/admin/issues/502/state", { how: "completed", _csrf: "nope" })).status).toBe(403);
+  await post("/admin/issues/501/reply", { text: "Thanks", do: "completed" }); expect(wrote.map(w => w.slice(0, 3))).toEqual([["POST", "/repos/OpenReleaseGit/Alpha/issues/501/comments", { body: "Thanks" }], ["PATCH", "/repos/OpenReleaseGit/Alpha/issues/501", { state: "closed", state_reason: "completed" }]]); expect((await at(501)).state).toBe("closed"); expect(wrote[0][3]).toBe("Bearer tok");
+  denied = true; const no = await post("/admin/issues/502/reply", { text: "keep these words" }); expect(no.status).toBe(400); const body = await no.text(); expect(body).toContain("Read and write"); expect(body).toContain("keep these words"); expect((await at(502)).state).toBe("open"); denied = false;
+  expect((await post("/admin/issues/bulk", { id: "502", what: "priority:2", from: "view=feature" })).headers.get("location")).toContain("view=feature"); expect((await at(502)).priority).toBe(2); expect((await post("/admin/issues/502/state", { how: "completed", _csrf: "nope" })).status).toBe(403);
   const made = await post("/admin/issues/new", { repo: "1", title: "New thing", kind: "task", priority: "3", body: "", labels: "a, b" }); expect(made.headers.get("location")).toContain("ok="); expect(wrote.at(-1)[2]).toEqual({ title: "New thing", body: "", labels: ["a", "b"] });
-  issues = issues.filter(i => i.id !== 502); await syncGitHub(); expect(one("SELECT id FROM issues WHERE id=502")).toBeUndefined(); // deleted on GitHub
-  setSecret("github_hook", "hk"); const hook = JSON.stringify({ action: "opened", issue: issue(505, "Alpha", "From the hook"), repository: { full_name: "OpenReleaseGit/Alpha" } }), sig = "sha256=" + new Bun.CryptoHasher("sha256", "hk").update(hook).digest("hex");
-  expect((await app.request("/hooks/github", { method: "POST", body: hook, headers: { "x-hub-signature-256": sig, "x-github-event": "issues" } })).status).toBe(202); expect(at(505).title).toBe("From the hook");
-  setSecret("openai_key", "sk"); answer = { issues: [{ id: 505, kind: "bug", priority: 1 }, { id: 999, kind: "bug", priority: 1 }] }; await post("/admin/issues/sort", {}); expect(at(505)).toMatchObject({ priority: 1, kind: "bug" });
-  const n = wrote.length; answer = { summary: "They want X.", reply: "Which version?", kind: "bug", priority: 2, twins: [503, 4040] }; await post("/admin/issues/505/advise", {}); expect(JSON.parse(at(505).ai).twins).toEqual([503]); expect(at(505).priority).toBe(1); expect(wrote).toHaveLength(n); setSecret("openai_key", "");
+  issues = issues.filter(i => i.id !== 502); await syncGitHub(); expect((await one("SELECT id FROM issues WHERE id=502"))).toBeUndefined(); // deleted on GitHub
+  await setSecret("github_hook", "hk"); const hook = JSON.stringify({ action: "opened", issue: issue(505, "Alpha", "From the hook"), repository: { full_name: "OpenReleaseGit/Alpha" } }), sig = "sha256=" + new Bun.CryptoHasher("sha256", "hk").update(hook).digest("hex");
+  expect((await app.request("/hooks/github", { method: "POST", body: hook, headers: { "x-hub-signature-256": sig, "x-github-event": "issues" } })).status).toBe(202); expect((await at(505)).title).toBe("From the hook");
+  await setSecret("openai_key", "sk"); answer = { issues: [{ id: 505, kind: "bug", priority: 1 }, { id: 999, kind: "bug", priority: 1 }] }; await post("/admin/issues/sort", {}); expect((await at(505))).toMatchObject({ priority: 1, kind: "bug" });
+  const n = wrote.length; answer = { summary: "They want X.", reply: "Which version?", kind: "bug", priority: 2, twins: [503, 4040] }; await post("/admin/issues/505/advise", {}); expect(JSON.parse((await at(505)).ai).twins).toEqual([503]); expect((await at(505)).priority).toBe(1); expect(wrote).toHaveLength(n); await setSecret("openai_key", "");
 });
 test("a repo changes on GitHub only as asked, and big changes need its name typed", async () => {
-  setSecret("github_token", "tok"); git.on = true; git.calls = []; const api = (path: string, v: object) => post(`/admin/projects/1${path}`, { payload: JSON.stringify(v) }), svg = Buffer.from("<svg/>").toString("base64"), good = { text: "# New\n", path: "README.md", base: "s1", message: "Fresh", files: [{ path: ".github/readme/hero-a-dark.svg", data: svg }] };
+  await setSecret("github_token", "tok"); git.on = true; git.calls = []; const api = (path: string, v: object) => post(`/admin/projects/1${path}`, { payload: JSON.stringify(v) }), svg = Buffer.from("<svg/>").toString("base64"), good = { text: "# New\n", path: "README.md", base: "s1", message: "Fresh", files: [{ path: ".github/readme/hero-a-dark.svg", data: svg }] };
   expect((await api("/readme", { ...good, base: "old" })).status).toBe(409); expect((await api("/readme", { ...good, files: [{ path: ".github/workflows/x.yml", data: svg }] })).status).toBe(400); expect((await api("/readme", { ...good, path: "src/app.ts" })).status).toBe(400); expect((await api("/readme", { ...good, files: [{ path: ".github/readme/a.svg", data: Buffer.from("<svg><script>1</script></svg>").toString("base64") }] })).status).toBe(400); expect(git.calls).toHaveLength(0);
   expect((await api("/readme/draft", { blocks: [{ type: "md", md: "draft words </script>" }] })).status).toBe(200); const pg = await (await get("/admin/projects/1/readme")).text(); expect(pg).toContain("draft words"); expect(pg).not.toContain("draft words </script>");
-  expect((await api("/readme", good)).status).toBe(200); expect(git.calls.map(c => `${c[0]} ${c[1]}`)).toEqual(["POST /git/blobs", "POST /git/trees", "POST /git/commits", "PATCH /git/refs/heads/main"]); expect(git.calls[3][2].force).toBe(false); expect(git.calls[1][2].tree[0]).toMatchObject({ path: "README.md", content: "# New\n" }); expect(one("SELECT 1 FROM readme_drafts")).toBeUndefined(); expect(one("SELECT readme FROM projects WHERE id=1")!.readme).toBe("# New\n");
+  expect((await api("/readme", good)).status).toBe(200); expect(git.calls.map(c => `${c[0]} ${c[1]}`)).toEqual(["POST /git/blobs", "POST /git/trees", "POST /git/commits", "PATCH /git/refs/heads/main"]); expect(git.calls[3][2].force).toBe(false); expect(git.calls[1][2].tree[0]).toMatchObject({ path: "README.md", content: "# New\n" }); expect((await one("SELECT 1 FROM readme_drafts"))).toBeUndefined(); expect((await one("SELECT readme FROM projects WHERE id=1"))!.readme).toBe("# New\n");
   git.calls = []; expect((await (await api("/readme", { ...good, pr: true })).json() as any).url).toContain("/pr/"); expect(git.calls.some(c => c[1] === "/git/refs/heads/main")).toBe(false);
-  git.calls = []; expect((await post("/admin/projects/1/visibility", { to: "private", confirm: "alpha" })).headers.get("location")).toContain("err="); expect(git.calls).toHaveLength(0); await post("/admin/projects/1/approve", {}); await post("/admin/projects/1/visibility", { to: "private", confirm: "Alpha" }); expect(git.calls[0][2]).toEqual({ private: true }); expect(one("SELECT visibility,approved FROM projects WHERE id=1")).toMatchObject({ visibility: "private", approved: 0 }); await post("/admin/projects/1/visibility", { to: "public", confirm: "Alpha" }); expect(one("SELECT approved FROM projects WHERE id=1")!.approved).toBe(0);
+  git.calls = []; expect((await post("/admin/projects/1/visibility", { to: "private", confirm: "alpha" })).headers.get("location")).toContain("err="); expect(git.calls).toHaveLength(0); await post("/admin/projects/1/approve", {}); await post("/admin/projects/1/visibility", { to: "private", confirm: "Alpha" }); expect(git.calls[0][2]).toEqual({ private: true }); expect((await one("SELECT visibility,approved FROM projects WHERE id=1"))).toMatchObject({ visibility: "private", approved: 0 }); await post("/admin/projects/1/visibility", { to: "public", confirm: "Alpha" }); expect((await one("SELECT approved FROM projects WHERE id=1"))!.approved).toBe(0);
   git.calls = []; expect((await post("/admin/projects/1/files", { path: "../x", text: "a" })).status).toBe(400); expect((await post("/admin/projects/1/files", { path: "a/.git/config", text: "a" })).status).toBe(400); expect(git.calls).toHaveLength(0); const st = await post("/admin/projects/1/files", { path: "a.txt", text: "my edit", sha: "stale" }); expect(st.status).toBe(400); expect(await st.text()).toContain("my edit"); expect((await post("/admin/projects/1/files", { path: "a.txt", text: "x" })).status).toBe(303);
   expect((await post("/admin/issues/503/merge", { sha: "b".repeat(40), how: "squash" })).headers.get("location")).toContain("err="); await post("/admin/projects/1/settings", { description: "D", topics: "One two", on: "squash" }); expect(git.calls.at(-1)[2]).toEqual({ names: ["one", "two"] });
   expect((await app.request("/admin/projects/1/readme")).status).toBe(302); expect((await app.request("/admin/projects/1/readme", { method: "POST", headers: { cookie }, body: new FormData() })).status).toBe(403); git.on = false;
@@ -235,6 +236,15 @@ test("site and admin are one app: only a signed-in admin sees the way back", asy
   const before = await visit(); expect(before).toEqual([0, "public, max-age=0, must-revalidate", true]);
   expect(await visit({ cookie })).toEqual([2, "private, no-store", false]); // the bar and the phone menu
   expect(await visit()).toEqual(before); expect(await visit({ cookie: "hub=made-up" })).toEqual(before);
+});
+test("a page made while something changed is shown once, not kept", async () => {
+  const { bust, lookup, moment, remember } = await import("../src/cache.ts"), at = moment(); bust(); remember("/late", "old", "text/html", 200, at); expect(lookup("/late")).toBeUndefined();
+  remember("/late", "new", "text/html"); expect(lookup("/late")).toBeDefined(); bust();
+});
+test("a secret saved with another key reads as missing and breaks nothing", async () => {
+  await setSecret("openai_key", "sk"); await run("UPDATE secrets SET value='AAAA' WHERE key='openai_key'");
+  const code = `const { getSecret } = await import("./src/db.ts"); const { seal } = await import("./src/crypto.ts"); console.log(JSON.stringify(getSecret("openai_key")))`;
+  const r = Bun.spawnSync(["bun", "-e", code], { cwd: join(import.meta.dir, ".."), env: process.env }); expect(r.stderr.toString()).toContain("different APP_KEY: openai key"); expect(r.stdout.toString().trim()).toBe('""'); await setSecret("openai_key", "");
 });
 test("the site address is tidied, or refused with a reason", () => {
   const start = (BASE_URL: string) => { const r = Bun.spawnSync(["bun", "-e", `console.log((await import("./src/config.ts")).BASE_URL)`], { cwd: join(import.meta.dir, ".."), env: { ...process.env, BASE_URL } }); return r.exitCode ? r.stderr.toString() : r.stdout.toString().trim(); };

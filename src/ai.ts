@@ -19,7 +19,7 @@ export function cleanContent(c: any): Content {
 }
 /** Writes a page as a draft. Nothing changes on the site until a person applies it. */
 export async function draftPage(id: number, note = "") {
-  const p = byId(id); if (!p) throw new Error("That project no longer exists.");
+  const p = await byId(id); if (!p) throw new Error("That project no longer exists.");
   if (!p.readme) throw new Error("This project has no README to write from. Sync GitHub first.");
   const out = await askJson<any>(`You write product pages for OpenRelease, a home for apps whose source is on GitHub.
 Voice: ${voice()}
@@ -30,7 +30,7 @@ Fields: title (app name as styled in the README), tagline (what it does, under 1
     `${facts(p)}\n${note ? `The editor asks: ${note.slice(0, 600)}` : ""}`);
   const draft = cleanContent(out);
   if (!draft.tagline || !draft.summary) throw new Error("The AI draft came back incomplete. Try again.");
-  run("UPDATE projects SET draft=?, draft_at=? WHERE id=?", JSON.stringify(draft), now(), id);
+  await run("UPDATE projects SET draft=?, draft_at=? WHERE id=?", JSON.stringify(draft), now(), id);
 }
 export async function writePost(p: Project | null, platformName: string, limit: number, brief: string, release?: Release): Promise<string> {
   const room = Math.min(limit, 900) - 30;
@@ -46,7 +46,7 @@ export const clip = (s: string, n: number) => (s.length <= n ? s : s.slice(0, n 
 export interface Verdict { intent: string; risk: string; confidence: number; reply: string }
 /** Reads one message and suggests an answer. It only ever sees projects that are live. */
 export async function considerReply(platformName: string, limit: number, author: string, body: string, extra: string): Promise<Verdict> {
-  const known = live(), low = body.toLowerCase();
+  const known = await live(), low = body.toLowerCase();
   const about = known.filter(p => low.includes(p.title.toLowerCase()) || low.includes(p.name.toLowerCase())).slice(0, 2);
   const v = await askJson<any>(`You help OpenRelease answer people on ${platformName}. Voice: ${voice()}
 Answer only from the project facts. If they don't cover the question, set confidence below 0.5.

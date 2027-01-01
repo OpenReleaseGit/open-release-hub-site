@@ -29,19 +29,8 @@ export const SECURE = BASE_URL.startsWith("https://");
 export const DEMO = env.DEMO === "1";
 export const GITHUB_OWNER = env.GITHUB_OWNER || "OpenReleaseGit";
 export const APP_KEY = secret("APP_KEY", ".app-key");
-/** Needed once, to create the first admin account. Printed to the log until that account exists. */
-export const SETUP_TOKEN = secret("SETUP_TOKEN", ".setup-token");
-/**
- * Where the admin lives. Nothing on the site points to it: the address is made up on first run, kept in the
- * data folder and printed in the log. Set ADMIN_PATH to choose your own. It hides the door; the password locks it.
- */
-export const ADMIN = (() => {
-  const file = join(DATA_DIR, ".admin-path"), clean = (v = "") => "/" + v.trim().replace(/^\/+|\/+$/g, ""), ok = (v: string) => /^\/[a-z0-9][a-z0-9-]{3,48}$/i.test(v) && !/^\/(projects|releases|news|about|dist|fonts|hooks|auth|feed|healthz)$/i.test(v);
-  if (env.ADMIN_PATH) { const v = clean(env.ADMIN_PATH); if (!ok(v)) throw new Error("ADMIN_PATH needs 4 or more letters, numbers or dashes, and can't be the name of a public page."); return v; }
-  if (DEMO) return "/admin";
-  if (existsSync(file) && ok(clean(readFileSync(file, "utf8")))) return clean(readFileSync(file, "utf8"));
-  const made = `/door-${randomBytes(6).toString("hex")}`; writeFileSync(file, made, { mode: 0o600 }); return made;
-})();
+/** Your Postgres, like postgresql://user:password@host:5432/name. Without it, a SQLite file in the data folder is used. */
+export const DATABASE_URL = (() => { const v = env.DATABASE_URL?.trim() ?? ""; if (v && !/^postgres(ql)?:\/\/[^/]+\/./.test(v)) throw new Error("DATABASE_URL must look like postgresql://user:password@host:5432/name."); return v; })();
 /** Only set these if OpenAI has issued you a registered website client. */
 export const OPENAI_CLIENT_ID = env.OPENAI_CLIENT_ID ?? "";
 export const OPENAI_CLIENT_SECRET = env.OPENAI_CLIENT_SECRET ?? "";
