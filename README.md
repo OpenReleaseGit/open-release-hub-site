@@ -79,7 +79,7 @@ Headers are animated SVGs with the typeface inside them. They come in light and 
 This uses OpenAI's Sign in with ChatGPT flow for open-source apps, so AI work runs on your Plus or Pro plan. Two things to know:
 
 - OpenAI offers it for open-source projects and personal local use. Make this code public with a license before running it on a server, or use an OpenAI API key instead.
-- OpenAI only returns to `127.0.0.1`. For a server, Settings gives you a command to run at home and a file to copy over.
+- OpenAI only returns to `127.0.0.1`. On a server, sign in from Settings and paste the address of the page that doesn't load. Or run `bun run chatgpt:connect` at home and upload the file it makes, which is the way OpenAI documents for servers.
 
 ## Social platforms
 
