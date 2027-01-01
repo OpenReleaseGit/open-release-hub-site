@@ -90,7 +90,7 @@ This uses OpenAI's Sign in with ChatGPT flow for open-source apps, so AI work ru
 | X | Yes | People who mention you | Paid per request, more with a link. X requires written approval for AI replies, so they wait for you until you confirm you have it |
 | Threads, Facebook Page, Instagram | Yes | Yes | Needs a Meta app with the listed permissions. Threads tokens last 60 days |
 | LinkedIn | Yes | No | Comment access is for approved partners. Tokens last 60 days |
-| YouTube | No | Yes | Comments only |
+| YouTube | Uploads | Yes | Has its own tab, below |
 | Discord | Yes | No | One channel per webhook |
 | Postiz bridge | Yes | No | For Reddit, TikTok, Pinterest and others Postiz supports |
 | Webhook | Yes | No | For n8n, Zapier or your own code |
@@ -98,6 +98,14 @@ This uses OpenAI's Sign in with ChatGPT flow for open-source apps, so AI work ru
 **Settings, AI** has a switch for each thing that runs by itself: suggesting replies, sending them (and for which kinds of message), writing and sending new version posts, and writing and publishing news. Sending also needs the account's own permission under **Social, Accounts**. The same page sets a general voice and model, and lets replies, posts, news, issue replies, project pages and README edits each have their own.
 
 An automatic reply goes out only when those switches allow it, the AI is sure enough, finds no risk, links nowhere but here and your GitHub, and stays under the daily limit. Everything else waits in the inbox. If a platform fails midway, the hub asks you to check instead of risking a double post.
+
+## YouTube
+
+The **YouTube** tab runs any number of channels: videos, uploads, thumbnails, playlists, comments and the channel's description. **Setup** walks through making one free Google app. After that, each channel is a Google sign-in.
+
+Google allows each Google Cloud project 10,000 units and 100 uploads a day, shared by every channel on it. `src/youtube.ts` takes the cost of each request from the day's allowance before sending it, and the database refuses to pass your number (**Free limit**, 9,000 units and 20 uploads to start with, never more than 9,500 and 95). Automatic work stops earlier, so some is always left for you. If Google says the limit is reached, nothing more is sent until midnight Pacific time. Use a Google project for this site only, because requests from other apps on it can't be counted here.
+
+Google's limits and costs can change. They were last checked on 2027-01-01 and are at the top of `src/youtube.ts`.
 
 ## News
 

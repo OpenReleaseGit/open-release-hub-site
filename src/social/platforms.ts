@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
+import { answer, newComments } from "../youtube.ts";
 import { call, json, site, SocialError, withLink, type Creds, type Mention, type Platform } from "./types.ts";
 
 const strip = (h: string) => h.replace(/<br\s*\/?>|<\/p>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&").trim();
@@ -168,20 +169,12 @@ const linkedin: Platform = {
   },
 };
 
-/* ---------- YouTube comments ---------- */
-const YT = process.env.YOUTUBE_API ?? "https://www.googleapis.com/youtube/v3";
-async function google(c: Creds) { return { authorization: `Bearer ${(await call("Google", process.env.GOOGLE_TOKEN ?? "https://oauth2.googleapis.com/token", form({ grant_type: "refresh_token", refresh_token: c.refresh_token!, client_id: c.client_id!, client_secret: c.client_secret! }))).data.access_token}` }; }
+/* ---------- YouTube: its own tab does the rest, and keeps every request inside the free limit ---------- */
 const youtube: Platform = {
-  id: "youtube", name: "YouTube comments", limit: 1000, about: "Answers comments on your videos. It doesn't upload videos.", docs: "https://developers.google.com/youtube/v3/docs/commentThreads",
-  fields: [{ key: "client_id", label: "Google client ID" }, { key: "client_secret", label: "Google client secret", secret: true }, { key: "refresh_token", label: "Refresh token", secret: true, help: "Needs the youtube.force-ssl scope." }],
-  async verify(c) { const ch = (await call("YouTube", `${YT}/channels?part=snippet&mine=true`, { headers: await google(c) })).data.items?.[0]; if (!ch) throw new SocialError("That Google account has no YouTube channel."); return ch.snippet.title; },
-  async mentions(c, cursor) {
-    const h = await google(c), me = (await call("YouTube", `${YT}/channels?part=id&mine=true`, { headers: h })).data.items[0].id;
-    const { data } = await call("YouTube", `${YT}/commentThreads?part=snippet&order=time&textFormat=plainText&maxResults=50&allThreadsRelatedToChannelId=${me}`, { headers: h });
-    const items = (data.items as any[]).map((t): Mention => { const s = t.snippet.topLevelComment.snippet; return { id: t.snippet.topLevelComment.id, author: s.authorDisplayName, authorId: s.authorChannelId?.value ?? s.authorDisplayName, text: s.textDisplay, at: new Date(s.publishedAt).toISOString(), url: `https://www.youtube.com/watch?v=${t.snippet.videoId}&lc=${t.id}` }; }).filter(m => m.authorId !== me && (!cursor || m.at! > cursor));
-    return { items, cursor: items.map(i => i.at!).sort().pop() ?? cursor };
-  },
-  async reply(c, m, text) { const { data } = await call("YouTube", `${YT}/comments?part=snippet`, json({ snippet: { parentId: m.id, textOriginal: text } }, await google(c))); return { id: data.id }; },
+  id: "youtube", name: "YouTube", limit: 1000, about: "Managed in the YouTube tab.", docs: "https://developers.google.com/youtube/v3", fields: [],
+  async verify() { throw new SocialError("Add YouTube channels in the YouTube tab."); },
+  mentions: (c, cursor) => newComments(Number(c.row), cursor, c.auto === "1"),
+  reply: (c, m, text) => answer(Number(c.row), m.id, text, c.auto === "1"),
 };
 
 /* ---------- Discord, Telegram ---------- */

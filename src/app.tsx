@@ -3,7 +3,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { ADMIN } from "./door.ts";
 import { BASE_URL, OPENAI_CLIENT_ID, ROOT, SECURE } from "./config.ts";
-import { all, errorText, getSecret, log, now, one, run, setSecret, setSetting, setting } from "./db.ts";
+import { all, errorText, getSecret, log, now, one, run, setSecret, setSetting, setting, type Row } from "./db.ts";
 import { bust, lookup, moment, remember, type Cached } from "./cache.ts";
 import { hmac, same, token } from "./crypto.ts";
 import * as auth from "./auth.ts";
@@ -26,6 +26,8 @@ import { FilesPage, NewRepo, ReadmePage, ReleasesPage as RepoReleases, RepoSetti
 import { AiSettings } from "./views/ai.tsx";
 import { saveJobs } from "./jobs.ts";
 import * as V from "./views/admin.tsx";
+import * as Y from "./youtube.ts";
+import * as YV from "./views/youtube.tsx";
 
 type Env = { Variables: { s: auth.Session; form: Record<string, any> } };
 export const app = new Hono<Env>();
@@ -329,6 +331,69 @@ app.post(`${ADMIN}/inbox/:id`, act(`${ADMIN}/inbox`, async c => {
 }));
 app.post(`${ADMIN}/rules`, act(`${ADMIN}/inbox`, async c => { const a = s(c, "action"), t = s(c, "text"); if (!["reply", "guide", "hold", "ignore"].includes(a) || !s(c, "words")) throw new Error("Fill in the words to look for."); if ((a === "reply" || a === "guide") && !t) throw new Error("Write the text for this rule."); await run("INSERT INTO rules(channel_id,words,action,text,created_at) VALUES(?,?,?,?,?)", Number(s(c, "channel")) || null, s(c, "words"), a, t, now()); return "Rule added."; }));
 app.post(`${ADMIN}/rules/:id/delete`, act(`${ADMIN}/inbox`, async c => { await run("DELETE FROM rules WHERE id=?", id(c)); return "Rule deleted."; }));
+
+/* YouTube. A page that asks YouTube for the latest still opens, with the reason, when it can't. */
+const YR = `${ADMIN}/youtube`, YC = `${YR}/:id{[0-9]+}`, yt = (c: Context<Env>) => `${YR}/${id(c)}`, vid = (c: Context<Env>) => c.req.param("vid")!;
+app.get(YR, c => html(c, <YV.YtHome x={x(c)} />));
+app.get(`${YR}/setup`, c => html(c, <YV.YtSetup x={x(c)} />));
+const saved = async (c: Context<Env>) => { await log(who(c), "Set up the Google app for YouTube"); return "Saved. Now add a channel."; };
+app.post(`${YR}/setup/file`, async c => { try { const f = c.get("form").file; if (!(f instanceof File) || f.size > 20_000) throw new Error("Choose the file you downloaded from Google."); await Y.saveClientFile(await f.text()); return back(c, YR, { ok: await saved(c) }); } catch (e) { return back(c, `${YR}/setup`, { err: errorText(e) }); } });
+app.post(`${YR}/setup/type`, async c => { try { await Y.saveClient(s(c, "yt_client"), s(c, "yt_secret")); return back(c, YR, { ok: await saved(c) }); } catch (e) { return back(c, `${YR}/setup`, { err: errorText(e) }); } });
+app.get(`${YR}/limit`, c => html(c, <YV.YtLimit x={x(c)} />));
+app.post(`${YR}/limit`, act(`${YR}/limit`, async c => { await Y.saveLimits({ units: s(c, "units"), keep: s(c, "keep"), uploads: s(c, "uploads"), minutes: s(c, "minutes") }); await log(who(c), "Changed the YouTube limits"); return "Saved."; }));
+app.get(`${YR}/connect`, c => {
+  if (!Y.clientReady() || !Y.canSignIn) return c.redirect(`${YR}/setup`);
+  const { state, url } = Y.begin(c.get("s").admin.id);
+  c.header("set-cookie", `hub_yt=${state}; HttpOnly; SameSite=Lax; Path=${Y.CALLBACK}; Max-Age=600${SECURE ? "; Secure" : ""}`, { append: true });
+  return c.redirect(url);
+});
+app.get(Y.CALLBACK, async c => {
+  const q = new URL(c.req.url).searchParams, me = await auth.session(c), state = q.get("state");
+  if (!me) return lost(c);
+  try {
+    if (!state || !(c.req.header("cookie") ?? "").split(/;\s*/).includes(`hub_yt=${state}`)) throw new Error("That sign-in expired. Start again.");
+    const { id, name } = await Y.finish(q, me.admin.id); await log(me.admin.email, `Connected YouTube (${name})`);
+    const [, trouble] = await tried(() => Y.refresh(id, { every: true }));
+    return back(c, `${YR}/${id}`, trouble ? { ok: `${name} is connected.`, err: `Its videos didn’t load: ${trouble}` } : { ok: `${name} is connected.` });
+  } catch (e) { return back(c, YR, { err: errorText(e) }); }
+});
+const chan = (fn: (c: Context<Env>, ch: Row) => any) => async (c: Context<Env>) => { let ch; try { ch = await Y.full(id(c)); } catch (e) { return back(c, YR, { err: errorText(e) }); } return fn(c, ch); };
+const clip = (c: Context<Env>): Y.Details => ({ title: s(c, "title"), description: s(c, "description"), tags: s(c, "tags"), category: s(c, "category"), privacy: s(c, "privacy"), publishAt: s(c, "publishAt"), kids: s(c, "kids") === "1", synthetic: s(c, "synthetic") === "1" });
+const did = async (c: Context<Env>, what: string) => { await log(who(c), `YouTube, ${(await Y.channel(id(c))).label}: ${what}`); return `${what}.`; };
+app.get(YC, chan((c, ch) => html(c, <YV.YtVideos x={x(c)} c={ch} />)));
+app.post(`${YC}/refresh`, act(yt, async c => { await Y.refresh(id(c), { every: true }); return "Up to date."; }));
+app.get(`${YC}/upload`, chan((c, ch) => html(c, <YV.YtUpload x={x(c)} c={ch} />)));
+const reply = (fn: (c: Context<Env>) => Promise<any>) => async (c: Context<Env>) => { try { return c.json(await fn(c)); } catch (e) { return c.json({ err: errorText(e), again: (e as any)?.retry === true }, 400); } };
+app.post(`${YC}/upload`, reply(async c => { const r = await Y.startUpload(id(c), clip(c), Number(s(c, "size")), s(c, "type")); await did(c, `Started uploading “${s(c, "title")}”`); return r; }));
+app.post(`${YC}/upload/piece`, reply(c => { const f = c.get("form").piece; return Y.sendPiece(id(c), s(c, "key"), Number(s(c, "from")), f instanceof File ? f : undefined); }));
+app.get(`${YC}/video/:vid`, chan(async (c, ch) => { const [v, trouble] = await tried(() => Y.video(ch.id, vid(c))); return v ? html(c, <YV.YtVideo x={x(c)} c={ch} v={v} />) : back(c, yt(c), { err: trouble! }); }));
+const onVideo = (c: Context<Env>) => `${yt(c)}/video/${encodeURIComponent(vid(c))}`;
+app.post(`${YC}/video/:vid`, act(onVideo, async c => { await Y.saveVideo(id(c), vid(c), clip(c)); return did(c, `Saved “${s(c, "title")}”`); }));
+app.post(`${YC}/video/:vid/thumbnail`, act(onVideo, async c => { const f = c.get("form").file; if (!(f instanceof File) || !f.size) throw new Error("Choose a picture."); await Y.setThumbnail(id(c), vid(c), f); return did(c, "Changed a thumbnail"); }));
+app.post(`${YC}/video/:vid/playlist`, act(onVideo, async c => { await Y.addToPlaylist(id(c), s(c, "list"), vid(c)); return "Added to the playlist."; }));
+app.post(`${YC}/video/:vid/delete`, async c => { try { await Y.deleteVideo(id(c), vid(c)); return back(c, yt(c), { ok: await did(c, "Deleted a video") }); } catch (e) { return back(c, onVideo(c), { err: errorText(e) }); } });
+app.get(`${YC}/playlists`, chan((c, ch) => html(c, <YV.YtPlaylists x={x(c)} c={ch} />)));
+const lists = (c: Context<Env>) => `${yt(c)}/playlists`, onList = (c: Context<Env>) => `${lists(c)}/${encodeURIComponent(c.req.param("list")!)}`, listForm = (c: Context<Env>) => ({ title: s(c, "title"), description: s(c, "description"), privacy: s(c, "privacy") });
+app.post(`${YC}/playlists`, act(lists, async c => { await Y.savePlaylist(id(c), null, listForm(c)); return did(c, `Created the playlist “${s(c, "title")}”`); }));
+app.get(`${YC}/playlists/:list`, chan(async (c, ch) => { const p = Y.playlistsOf(ch).find(l => l.id === c.req.param("list")); if (!p) return back(c, lists(c), { err: "That playlist isn’t there any more." }); const [items, trouble] = await tried(() => Y.playlistItems(ch.id, p.id)); return html(c, <YV.YtPlaylist x={x(c)} c={ch} p={p} items={items ?? []} trouble={trouble} />); }));
+app.post(`${YC}/playlists/:list`, async c => { const gone = s(c, "do") === "delete"; try { if (gone) await Y.deletePlaylist(id(c), c.req.param("list")!); else await Y.savePlaylist(id(c), c.req.param("list")!, listForm(c)); return back(c, gone ? lists(c) : onList(c), { ok: await did(c, gone ? "Deleted a playlist" : "Saved a playlist") }); } catch (e) { return back(c, onList(c), { err: errorText(e) }); } });
+app.post(`${YC}/playlists/:list/add`, act(onList, async c => { await Y.addToPlaylist(id(c), c.req.param("list")!, s(c, "video")); return "Added."; }));
+app.post(`${YC}/playlists/:list/remove`, act(onList, async c => { await Y.removeFromPlaylist(id(c), c.req.param("list")!, s(c, "item")); return "Removed."; }));
+app.get(`${YC}/comments`, chan(async (c, ch) => { const held = c.req.query("show") === "held", [list, trouble] = await tried(() => Y.comments(ch.id, held)); return html(c, <YV.YtComments x={x(c)} c={ch} held={held} list={list ?? []} trouble={trouble} />); }));
+app.post(`${YC}/comments`, async c => {
+  const held = c.req.query("show") === "held", what = s(c, "do"), m = s(c, "id"), to = (msg: { ok?: string; err?: string }) => c.redirect(`${yt(c)}/comments?${new URLSearchParams({ ...(held ? { show: "held" } : {}), ...msg })}`, 303);
+  try {
+    if (what === "publish" || what === "hide") { await Y.moderate(id(c), m, what === "hide" ? "rejected" : "published"); if (what === "hide") await run("UPDATE inbox SET status='ignored', reason='Hidden on YouTube' WHERE channel_id=? AND remote_id=? AND status IN ('new','waiting')", id(c), m); return to({ ok: what === "hide" ? "Hidden. YouTube can take a moment to show it." : "Approved." }); }
+    // The same comment may be waiting in the inbox. Answering it there too would post twice.
+    const row = await one("SELECT id,status FROM inbox WHERE channel_id=? AND remote_id=?", id(c), m);
+    if (row && row.status !== "replied") await bot.sendReply(row.id, s(c, "text")); else await Y.answer(id(c), m, s(c, "text"));
+    return to({ ok: "Reply sent." });
+  } catch (e) { return to({ err: errorText(e) }); }
+});
+app.get(`${YC}/settings`, chan((c, ch) => html(c, <YV.YtChannel x={x(c)} c={ch} />)));
+app.post(`${YC}/settings`, act(c => `${yt(c)}/settings`, async c => { const mode = s(c, "reply_mode"); await Y.channel(id(c)); await run("UPDATE channels SET reply_mode=?, daily_replies=?, enabled=? WHERE id=?", ["off", "draft", "auto"].includes(mode) ? mode : "draft", Math.max(0, Math.min(190, Math.floor(Number(s(c, "daily_replies"))) || 0)), +(s(c, "enabled") === "1"), id(c)); return "Saved."; }));
+app.post(`${YC}/about`, act(c => `${yt(c)}/settings`, async c => { await Y.saveAbout(id(c), { description: s(c, "description"), keywords: s(c, "keywords"), country: s(c, "country") }); return did(c, "Saved the channel description"); }));
+app.post(`${YC}/disconnect`, act(YR, async c => { const { label } = await Y.channel(id(c)); await Y.disconnect(id(c)); await log(who(c), `Disconnected YouTube (${label})`); return `${label} is disconnected.`; }));
 
 app.get(`${ADMIN}/channels`, c => html(c, <V.Channels x={x(c)} />));
 app.post(`${ADMIN}/channels/connect/:platform`, act(`${ADMIN}/channels`, async c => { const p = platform(c.req.param("platform")!); const label = await bot.connectChannel(p.id, Object.fromEntries(p.fields.map(f => [f.key, s(c, f.key)]))); await log(who(c), `Connected ${p.name} (${label})`); return `${p.name} is connected as ${label}.`; }));
