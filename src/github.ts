@@ -1,6 +1,6 @@
 import { all, insert, one, run, now, log, getSecret, setting, setSetting, errorText } from "./db.ts";
 import { GITHUB_OWNER } from "./config.ts";
-import { syncIssues } from "./issues.ts";
+import { syncDiscussions, syncIssues } from "./issues.ts";
 import { bust } from "./cache.ts";
 
 const API = process.env.GITHUB_API ?? "https://api.github.com";
@@ -98,7 +98,7 @@ async function doSync(actor: string) {
     if (!repos.length) throw new Error(`GitHub returned no repos for ${GITHUB_OWNER}. Nothing was changed.`);
 
     const seen = new Set<number>();
-    let added = 0, problems = 0;
+    let added = 0, problems = 0, talks = "";
     for (const r of repos) {
       const { id, changed, isNew } = await upsertRepo(r);
       seen.add(id);
@@ -108,6 +108,7 @@ async function doSync(actor: string) {
         if (changed) await syncReadme(id, r.full_name);
         if (changed || (await one("SELECT approved FROM projects WHERE id=?", id))?.approved) await syncReleases(id, r.full_name);
         await syncIssues(id, r.full_name, r.open_issues_count);
+        await syncDiscussions(id, r.full_name, !!r.has_discussions).catch(e => { talks ||= `${r.name}: ${errorText(e)}`; });
       } catch (e) { problems++; if (/rate limit|rejected the token/.test(errorText(e))) throw e; }
     }
     // Without a token a repo that vanished may simply be private now. Either way it must not be shown.
@@ -116,7 +117,7 @@ async function doSync(actor: string) {
       if (p.approved) await log(actor, `${p.name} is gone from GitHub or private, so it was taken off the site`, "warn");
     }
     const msg = `Synced ${repos.length} repos${added ? `, ${added} new` : ""}${problems ? `, ${problems} partly failed` : ""}`;
-    await setSetting("last_sync", now()); await setSetting("last_sync_error", "");
+    await setSetting("discussions_error", talks); await setSetting("last_sync", now()); await setSetting("last_sync_error", "");
     if (added || problems || actor !== "GitHub sync") await log(actor, msg);
     return msg;
   } catch (e) {
