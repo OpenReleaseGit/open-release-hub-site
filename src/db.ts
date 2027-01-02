@@ -63,6 +63,13 @@ CREATE INDEX issues_open ON issues(state, project_id);
 CREATE TABLE readme_drafts(project_id INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, body TEXT NOT NULL, saved_at TEXT NOT NULL);
 `, `
 CREATE TABLE art_files(name TEXT PRIMARY KEY, data BLOB NOT NULL);
+`, `
+CREATE TABLE yt_channels(channel_id INTEGER PRIMARY KEY REFERENCES channels(id) ON DELETE CASCADE, remote_id TEXT NOT NULL UNIQUE, handle TEXT NOT NULL DEFAULT '', thumb TEXT NOT NULL DEFAULT '', subs INTEGER, views INTEGER NOT NULL DEFAULT 0, videos INTEGER NOT NULL DEFAULT 0,
+  uploads TEXT NOT NULL DEFAULT '', about TEXT NOT NULL DEFAULT '{}', playlists TEXT NOT NULL DEFAULT '[]', synced_at TEXT);
+CREATE TABLE yt_videos(channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE, video_id TEXT NOT NULL, title TEXT NOT NULL, privacy TEXT NOT NULL, publish_at TEXT, published_at TEXT NOT NULL, thumb TEXT NOT NULL DEFAULT '',
+  views INTEGER NOT NULL DEFAULT 0, likes INTEGER NOT NULL DEFAULT 0, comments INTEGER NOT NULL DEFAULT 0, length TEXT NOT NULL DEFAULT '', PRIMARY KEY(channel_id, video_id));
+CREATE TABLE yt_days(day TEXT NOT NULL, bucket TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(day, bucket));
+CREATE TABLE yt_use(day TEXT NOT NULL, channel_id INTEGER NOT NULL, bucket TEXT NOT NULL, auto INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(day, channel_id, bucket, auto));
 `];
 
 function sqlite(): Driver {

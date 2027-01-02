@@ -38,4 +38,21 @@ document.querySelectorAll<HTMLFormElement>("form.drop").forEach(f => {
   box.addEventListener("change", () => take([...box.files!])); f.addEventListener("dragover", e => { e.preventDefault(); f.classList.add("over"); }); f.addEventListener("dragleave", () => f.classList.remove("over"));
   f.addEventListener("drop", e => { e.preventDefault(); f.classList.remove("over"); take([...e.dataTransfer!.files].filter(x => x.type.startsWith("image/"))); });
 });
+document.querySelector<HTMLButtonElement>("[data-copy]")?.addEventListener("click", async e => { const b = e.currentTarget as HTMLButtonElement, i = b.parentElement!.querySelector<HTMLInputElement>("[data-copy-from]")!; i.select(); try { await navigator.clipboard.writeText(i.value); } catch { document.execCommand("copy"); } b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1500); });
+// A video goes up in pieces. When the connection drops, it asks how far YouTube got and carries on from there.
+document.querySelector<HTMLFormElement>("form[data-upload]")?.addEventListener("submit", async e => {
+  e.preventDefault(); e.stopPropagation();
+  const f = e.currentTarget as HTMLFormElement, to = f.dataset.upload!, go = f.querySelector("button")!, bar = f.querySelector("progress")!, box = f.querySelector<HTMLElement>("[data-progress]")!, say = box.querySelector("p")!, bad = f.querySelector<HTMLElement>("[role=alert]")!, data = new FormData(f), file = data.get("file") as File, csrf = String(data.get("_csrf"));
+  const send = async (url: string, d: FormData): Promise<any> => { let r: Response; try { r = await fetch(url, { method: "POST", body: d }); } catch { throw { again: true, message: "The connection dropped." }; } const j = await r.json().catch(() => null); if (!r.ok || !j) throw { again: r.status >= 500 || j?.again, message: j?.err ?? (r.status === 403 ? "You were signed out. Reload the page." : "The upload stopped.") }; return j; };
+  const leave = (x: BeforeUnloadEvent) => x.preventDefault();
+  data.delete("file"); data.set("size", String(file.size)); data.set("type", file.type); go.disabled = true; bad.hidden = true; box.hidden = false; bar.value = 0; say.textContent = "Starting…"; addEventListener("beforeunload", leave);
+  try {
+    const { key, piece } = await send(to, data);
+    for (let at = 0, misses = 0, ask = false; ; ) {
+      const d = new FormData(); d.set("_csrf", csrf); d.set("key", key); d.set("from", String(at)); if (!ask && at < file.size) d.set("piece", file.slice(at, at + piece), "piece");
+      try { const r = await send(`${to}/piece`, d); if (r.video) { say.textContent = "Done."; bar.value = 1; removeEventListener("beforeunload", leave); location.href = f.dataset.done + r.video; return; } ask = false; if (r.next > at) misses = 0; else if (++misses > 6) throw { message: "YouTube stopped taking the video. Try again." }; at = r.next; bar.value = at / file.size; say.textContent = `${Math.floor((at / file.size) * 100)}% uploaded`; }
+      catch (x: any) { if (!x.again || ++misses > 6) throw x; ask = true; say.textContent = "The connection dropped. Trying again…"; await new Promise(r => setTimeout(r, 1000 * 2 ** misses)); }
+    }
+  } catch (x: any) { bad.textContent = x.message ?? "The upload stopped."; bad.hidden = false; box.hidden = true; go.disabled = false; removeEventListener("beforeunload", leave); }
+});
 export {};

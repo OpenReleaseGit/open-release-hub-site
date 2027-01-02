@@ -9,9 +9,11 @@ import { BASE_URL, DEMO, GITHUB_OWNER } from "./config.ts";
 import { ABOUT, RELEASE_WAIT, aboutOf, auto } from "./jobs.ts";
 import { syncGitHub } from "./github.ts";
 import { newsTick } from "./news.ts";
+import * as yt from "./youtube.ts";
 
 /* ---------- Channels ---------- */
-export const channelCreds = (ch: Row): Creds => JSON.parse(open(ch.creds, `channel:${ch.platform}`));
+/** YouTube keeps its own sign-ins and only needs to know which channel, and whether a person asked. */
+export const channelCreds = (ch: Row, auto = false): Creds => (ch.platform === "youtube" ? { row: String(ch.id), auto: auto ? "1" : "" } : JSON.parse(open(ch.creds, `channel:${ch.platform}`)));
 export async function connectChannel(platformId: string, creds: Creds) {
   const p = platform(platformId);
   for (const f of p.fields) { creds[f.key] = (creds[f.key] ?? "").trim() || f.value || ""; if (!f.optional && !creds[f.key]) throw new Error(`Fill in "${f.label}".`); }
@@ -88,10 +90,10 @@ export async function holdReason(ch: Row, item: { body: string; author_id: strin
   if ((await one("SELECT count(*) n FROM inbox WHERE channel_id=? AND author_id=? AND automatic=1 AND replied_at>?", ch.id, item.author_id, day))!.n >= 2) return "Already answered this person twice today";
   return null;
 }
-export async function pollChannel(ch: Row) {
+export async function pollChannel(ch: Row, auto = false) {
   const p = platform(ch.platform); if (!p.mentions || ch.reply_mode === "off") return;
   try {
-    const { items, cursor } = await p.mentions(channelCreds(ch), ch.cursor);
+    const { items, cursor } = await p.mentions(channelCreds(ch, auto), ch.cursor);
     for (const m of items) {
       // Messages from before the channel was connected are kept for reference, not answered.
       const old = !ch.polled_at && (!m.at || m.at < ch.created_at);
@@ -138,7 +140,7 @@ async function deliver(id: number, automatic: boolean) {
   try {
     if (!p.reply) throw new SocialError(`${p.name} doesn't support replies.`);
     const m: Mention = { id: item.remote_id, author: item.author, authorId: item.author_id, text: item.body, meta: JSON.parse(item.meta) };
-    const r = await p.reply(channelCreds(ch), m, item.reply, `reply-${id}`);
+    const r = await p.reply(channelCreds(ch, automatic), m, item.reply, `reply-${id}`);
     await run("UPDATE inbox SET status='replied', replied_at=?, automatic=?, reason=NULL, url=coalesce(?,url) WHERE id=?", now(), +automatic, r.url ?? null, id);
     await log(automatic ? "Autoreply" : "Inbox", `Replied to ${item.author} on ${p.name}`);
   } catch (e) {
@@ -160,7 +162,8 @@ export async function tick() {
     if (setting("autopilot", "1") === "1") {
       await announceReleases();
       if ((await every("news", 120))) await newsTick().catch(async e => await log("News", errorText(e), "error"));
-      if ((await every("inbox", 5))) for (const ch of (await all("SELECT * FROM channels WHERE enabled=1"))) await pollChannel(ch);
+      if ((await every("inbox", 5))) for (const ch of (await all("SELECT * FROM channels WHERE enabled=1"))) if (ch.platform !== "youtube" || Date.now() - (Date.parse(ch.polled_at ?? "") || 0) > yt.minutes() * 60_000 - 30_000) await pollChannel(ch, true);
+      await yt.keepFresh();
       for (const { id } of (await all("SELECT i.id FROM inbox i JOIN channels c ON c.id=i.channel_id WHERE i.status='new' AND c.enabled=1 AND c.reply_mode<>'off' ORDER BY i.received_at LIMIT 10"))) await triage(id);
     }
   } catch (e) { await log("Automation", errorText(e), "error"); } finally { ticking = false; }

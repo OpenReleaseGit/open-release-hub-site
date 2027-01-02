@@ -3,15 +3,17 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { FakeYouTube } from "./fake-youtube.ts";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 
 /* One fake internet: GitHub, OpenAI and a Mastodon server, all on this machine. */
 const { publicKey, privateKey } = await generateKeyPair("RS256");
 const jwk = { ...(await exportJWK(publicKey)), kid: "k1", alg: "RS256", use: "sig" };
 const git = { on: false, sha: "s1", calls: [] as any[] }; let issues: any[] = [], wrote: any[] = [], denied = false, repos: any[] = [], answer: any = {}, nonce = "", scope = "openid chatgpt.tokens.use.direct", posts: any[] = [], mentions: any[] = [], failNext: "" | "500" = "", refreshes = 0, lastAsk: any, tokenForm: any, badRefresh = false, feed = "";
+const tube = new FakeYouTube();
 let talks: any[] | null = [], talkAsks: any[] = [];
 const fake: any = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req): Promise<Response> {
-  const u = new URL(req.url), p = u.pathname;
+  const u = new URL(req.url), p = u.pathname; if (p.startsWith("/yt/")) return tube.answer(req, u);
   if (p === "/users/OpenReleaseGit/repos" || p === "/user/repos") return Response.json(repos);
   if (p.endsWith("/readme") && !git.on) return new Response("# Hi\n[get](https://github.com/OpenReleaseGit/Alpha/raw/main/Alpha.exe)\n<script>alert(1)</script><img src=x onerror=alert(1)>");
   const rp = /^\/repos\/OpenReleaseGit\/(\w+)(\/.*)?$/.exec(p);
@@ -48,7 +50,7 @@ const fake: any = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req): 
   return new Response("no", { status: 404 });
 } });
 const base = `http://127.0.0.1:${fake.port}`;
-Object.assign(process.env, { DATA_DIR: mkdtempSync(join(tmpdir(), "hub-")), GITHUB_API: base, OPENAI_ISSUER: base, OPENAI_API: `${base}/v1`, SETUP_TOKEN: "code", ADMIN_PATH: "/admin", BASE_URL: "http://127.0.0.1:4310", APP_KEY: "k".repeat(40), DEMO: "", OPENAI_CLIENT_ID: "", PORT: "4310" });
+Object.assign(process.env, { DATA_DIR: mkdtempSync(join(tmpdir(), "hub-")), GITHUB_API: base, OPENAI_ISSUER: base, OPENAI_API: `${base}/v1`, YOUTUBE_API: `${base}/yt/v3`, YOUTUBE_UPLOAD: `${base}/yt/up`, GOOGLE_TOKEN: `${base}/yt/token`, GOOGLE_AUTH: `${base}/yt/auth`, SETUP_TOKEN: "code", ADMIN_PATH: "/admin", BASE_URL: "http://127.0.0.1:4310", APP_KEY: "k".repeat(40), DEMO: "", OPENAI_CLIENT_ID: "", PORT: "4310" });
 const { app } = await import("../src/app.tsx");
 const { all, one, run, setSetting, getSecret, setSecret } = await import("../src/db.ts");
 const { syncGitHub } = await import("../src/github.ts");
@@ -312,6 +314,71 @@ test("the site address is tidied, or refused with a reason", () => {
   const start = (BASE_URL: string) => { const r = Bun.spawnSync(["bun", "-e", `console.log((await import("./src/config.ts")).BASE_URL)`], { cwd: join(import.meta.dir, ".."), env: { ...process.env, BASE_URL } }); return r.exitCode ? r.stderr.toString() : r.stdout.toString().trim(); };
   expect(start("hub.example.com")).toBe("https://hub.example.com"); expect(start("https://Hub.example.com/")).toBe("https://hub.example.com"); expect(start("")).toBe("http://127.0.0.1:4310");
   for (const bad of ["https://example.com/site", "ftp://example.com", "https://"]) expect(start(bad)).toContain("BASE_URL must be just the address");
+});
+/* ---------- YouTube ---------- */
+const Y = await import("../src/youtube.ts"), CID = "123-abc.apps.googleusercontent.com", SECRET = "GOCSPX-abcdefghijklmnop";
+async function addTube(n: number) {
+  tube.signIn = n; const r = await get("/admin/youtube/connect"), u = new URL(r.headers.get("location")!), state = u.searchParams.get("state")!, oc = r.headers.get("set-cookie")!.split(";")[0]!;
+  const b = await get(`/auth/youtube?code=c&state=${state}`, { cookie: `${cookie}; ${oc}` }); return { u, oc, state, to: b.headers.get("location")! };
+}
+const wipe = async () => { await run("DELETE FROM yt_days"); await run("DELETE FROM yt_use"); };
+const spent = async (b = "units") => Number((await one("SELECT coalesce(sum(used),0) n FROM yt_days WHERE bucket=?", b))!.n);
+test("YouTube setup says what each thing is, and refuses an email or a password", async () => {
+  expect(await (await get("/admin/youtube")).text()).toContain("http://127.0.0.1:4310/auth/youtube");
+  const bad = async (f: Record<string, string>) => decodeURIComponent((await post("/admin/youtube/setup/type", f)).headers.get("location")!);
+  expect(await bad({ yt_client: "me@gmail.com", yt_secret: SECRET })).toContain("email"); expect(await bad({ yt_client: CID, yt_secret: "my password!" })).toContain("password"); expect(Y.clientReady()).toBe(false);
+  const send = (j: unknown) => { const f = new FormData(); f.set("_csrf", csrf); f.set("file", new File([JSON.stringify(j)], "client_secret.json")); return app.request("/admin/youtube/setup/file", { method: "POST", headers: { cookie }, body: f }); };
+  expect((await send({ installed: {} })).headers.get("location")).toContain("desktop"); expect((await send({ web: { client_id: CID, client_secret: SECRET, redirect_uris: [] } })).headers.get("location")).toContain("return+address");
+  expect((await send({ web: { client_id: CID, client_secret: SECRET, redirect_uris: ["http://127.0.0.1:4310/auth/youtube"] } })).headers.get("location")).toContain("ok="); expect(Y.clientReady()).toBe(true);
+});
+test("several YouTube channels sign in with Google, each once", async () => {
+  const a = await addTube(1); expect(a.to).toContain("ok="); expect(a.to).not.toContain("err="); expect(a.u.searchParams.get("access_type")).toBe("offline"); expect(a.u.searchParams.get("code_challenge_method")).toBe("S256");
+  expect((await get(`/auth/youtube?code=c&state=${a.state}`, { cookie: `${cookie}; ${a.oc}` })).headers.get("location")).toContain("err="); // used once
+  expect((await app.request(`/auth/youtube?code=c&state=${a.state}`)).status).toBe(404); // needs an admin
+  await addTube(2); await addTube(1);
+  const list = await Y.channels(); expect(list.map(c => c.label)).toEqual(["Channel 1", "Channel 2"]); expect(list[0]!.creds).not.toContain("refresh1");
+  expect((await Y.videos(list[0]!.id)).length).toBe(60); expect(tube.units).toBe(await spent()); // counted exactly as Google would
+});
+test("every YouTube page opens, and each change reaches the right channel", async () => {
+  await wipe(); tube.units = 0; const [a, b] = await Y.channels() as any[], at = `/admin/youtube/${a.id}`, v = (await Y.videos(a.id))[0]!.video_id;
+  for (const p of ["/admin/youtube", "/admin/youtube/limit", "/admin/youtube/setup", at, `${at}/upload`, `${at}/video/${v}`, `${at}/playlists`, `${at}/playlists/PLone_list`, `${at}/comments`, `${at}/comments?show=held`, `${at}/settings`, "/admin/channels"]) expect([p, (await get(p)).status]).toEqual([p, 200]);
+  const d = { title: "New", description: "d", tags: "a, b", category: "28", privacy: "unlisted", kids: "0" };
+  expect((await post(`${at}/video/${v}`, d)).headers.get("location")).toContain("ok="); let w = tube.writes.at(-1)!; expect(w.token).toBe("access1"); expect(w.body.status.license).toBe("creativeCommon"); expect(w.body.snippet.tags).toEqual(["a", "b"]); // what the page doesn't show is kept
+  expect((await post(`${at}/video/${v}`, { ...d, publishAt: new Date(Date.now() + 864e5).toISOString() })).headers.get("location")).toContain("ok="); w = tube.writes.at(-1)!; expect(w.body.status.privacyStatus).toBe("private"); expect(w.body.status.publishAt).toBeTruthy();
+  const other = (await Y.videos(b.id))[0]!.video_id, n = tube.writes.length; expect((await post(`${at}/video/${other}`, d)).headers.get("location")).toContain("another+channel"); expect(tube.writes.length).toBe(n);
+  await post(`${at}/playlists`, { title: "Mine", privacy: "public" }); expect(Y.playlistsOf(await Y.full(a.id))[0]!.title).toBe("Mine");
+  for (const [p, f] of [["playlists/PLone_list/add", { video: v }], ["playlists/PLone_list/remove", { item: "i1" }], ["comments", { do: "hide", id: "c1" }], ["comments", { do: "reply", id: "c1", text: "Thanks" }], ["about", { description: "About", keywords: "x", country: "us" }], ["playlists/PLone_list", { do: "delete" }], [`video/${v}/delete`, {}]] as [string, any][]) expect([p, (await post(`${at}/${p}`, f)).headers.get("location")!.includes("ok=")]).toEqual([p, true]);
+  expect(tube.writes.find(x => x.path === "/channels")!.body.brandingSettings.channel.title).toBe("Channel 1"); expect((await Y.videos(a.id)).some(x => x.video_id === v)).toBe(false);
+  expect(tube.units).toBe(await spent());
+});
+test("a video goes up in pieces and carries on after a drop", async () => {
+  const [a] = await Y.channels() as any[], size = Y.PIECE + 1000, file = new Uint8Array(size).fill(7), d = { title: "Up", description: "", tags: "", category: "28", privacy: "private", publishAt: "", kids: false, synthetic: false };
+  const { key } = await Y.startUpload(a.id, d, size, "video/mp4"), send = (from: number) => Y.sendPiece(a.id, key, from, new Blob([file.slice(from, from + Y.PIECE)]));
+  expect(await send(0)).toEqual({ next: Y.PIECE }); tube.drop = true; await expect(send(Y.PIECE)).rejects.toThrow(); expect(await Y.sendPiece(a.id, key, 0)).toEqual({ next: Y.PIECE });
+  const r = await send(Y.PIECE) as any; expect(r.video).toBeTruthy(); expect(tube.got).toBe(size); expect(await send(Y.PIECE)).toEqual(r); expect(await spent("uploads")).toBe(1);
+  await setSetting("yt_uploads", "1"); await expect(Y.startUpload(a.id, d, 5, "video/mp4")).rejects.toThrow("uploads"); expect(tube.uploads).toBe(1); await setSetting("yt_uploads", "20");
+});
+test("YouTube never goes over the limit, even with everything at once", async () => {
+  await wipe(); tube.units = 0; await setSetting("yt_units", "100"); await setSetting("yt_keep", "40"); const [a, b] = await Y.channels() as any[];
+  const all40 = await Promise.allSettled(Array.from({ length: 300 }, (_, i) => (i % 3 ? Y.comments(a.id) : Y.answer(b.id, "c1", "hi")))); expect(all40.some(r => r.status === "rejected")).toBe(true);
+  expect(tube.units).toBeLessThanOrEqual(100); expect(tube.units).toBe(await spent());
+  await wipe(); tube.units = 0; for (let i = 0; i < 80; i++) { await Y.comments(a.id, false, true).catch(() => {}); await Y.comments(b.id, false, true).catch(() => {}); } expect(tube.units).toBe(60); // 30 each, and 40 kept for a person
+  await Y.comments(a.id); expect(tube.units).toBe(61);
+  expect((await post("/admin/youtube/limit", { units: "10000", keep: "0", uploads: "20", minutes: "15" })).headers.get("location")).toContain("err="); await run("UPDATE settings SET value='999999' WHERE key='yt_units'"); await setSetting("yt_units", "999999"); expect(Y.cap("units")).toBe(9500);
+  await setSetting("yt_units", "9000"); await setSetting("yt_keep", "3000"); await wipe(); tube.full = true; await expect(Y.comments(a.id)).rejects.toThrow("Google says"); const n = tube.calls; await expect(Y.comments(a.id)).rejects.toThrow("free limit"); expect(tube.calls).toBe(n); tube.full = false; await wipe();
+});
+test("the YouTube day follows midnight in California", () => {
+  expect(Y.quotaDay(Date.parse("2027-01-01T07:59:00Z"))).toBe("2026-12-31"); expect(Y.quotaDay(Date.parse("2027-01-01T08:01:00Z"))).toBe("2027-01-01");
+  expect(Y.resetsAt(Date.parse("2027-01-01T17:00:00Z"))).toBe("2027-01-02T08:00:00.000Z"); expect(Y.resetsAt(Date.parse("2027-07-01T17:00:00Z"))).toBe("2027-07-02T07:00:00.000Z"); expect(Y.resetsAt(Date.parse("2027-03-14T09:00:00Z"))).toBe("2027-03-15T07:00:00.000Z");
+});
+test("YouTube comments reach the inbox once and are answered from it", async () => {
+  const [a] = await Y.channels() as any[]; await bot.pollChannel(a); await bot.pollChannel(a);
+  const rows = await all("SELECT * FROM inbox WHERE channel_id=?", a.id); expect(rows.length).toBe(2); // not the channel's own
+  const n = tube.writes.length; await post(`/admin/youtube/${a.id}/comments`, { do: "reply", id: rows[0]!.remote_id, text: "Hello" }); expect(tube.writes.length).toBe(n + 1); expect((await one("SELECT status FROM inbox WHERE id=?", rows[0]!.id))!.status).toBe("replied");
+});
+test("a channel Google signed out says so, and disconnecting removes what was kept", async () => {
+  const [a] = await Y.channels() as any[]; tube.dead = true; tube.expire = true; await expect(Y.comments(a.id)).rejects.toThrow(); await expect(Y.comments(a.id)).rejects.toThrow("signed this channel out"); tube.dead = tube.expire = false;
+  expect(await (await get("/admin/youtube")).text()).toContain("Reconnect it"); await post(`/admin/youtube/${a.id}/disconnect`, {}); expect((await one("SELECT count(*) n FROM yt_videos WHERE channel_id=?", a.id))!.n).toBe(0); expect((await get(`/admin/youtube/${a.id}`)).status).toBe(303);
 });
 test("webhook needs a valid signature", async () => { expect((await app.request("/hooks/github", { method: "POST", body: "{}", headers: { "x-hub-signature-256": "sha256=0" } })).status).toBe(401); });
 test("every admin page renders", async () => { for (const p of ["", "/projects", "/projects/1", "/projects/1/preview", "/projects/2/preview", "/projects/new", "/projects/1/readme", "/projects/1/files", "/projects/1/files/new", "/projects/1/releases", "/projects/1/settings", "/projects?show=live", "/issues", "/issues/new", "/issues/503", "/posts", "/inbox", "/channels", "/seo", "/activity", "/settings", "/ai", "/news"]) expect((await get(`/admin${p}`)).status).toBe(200); });
