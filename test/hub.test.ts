@@ -140,8 +140,8 @@ test("the host ID goes to OpenAI as a URN, and a bare one from an early install 
 });
 test("a password or email filled in by the browser isn't kept as a key, token or model", async () => {
   const model = (await one("SELECT value FROM settings WHERE key='model'"))?.value, token = getSecret("github_token");
-  for (const [to, f] of [["ai", { openai_key: "my password" }], ["github", { github_token: "my password" }]] as const) expect((await post(`/admin/settings/${to}`, f)).headers.get("location")).toContain("err=");
-  await post("/admin/settings/ai", { voice: "" }); expect((await one("SELECT value FROM settings WHERE key='model'"))?.value).toBe(model); expect(getSecret("github_token")).toBe(token);
+  for (const [to, f] of [["key", { openai_key: "my password" }], ["github", { github_token: "my password" }]] as const) expect((await post(`/admin/settings/${to}`, f)).headers.get("location")).toContain("err=");
+  await post("/admin/settings/key", {}); expect((await one("SELECT value FROM settings WHERE key='model'"))?.value).toBe(model); expect(getSecret("github_token")).toBe(token);
   const c = getSecret("chatgpt")!; await setSecret("chatgpt", ""); await setSecret("openai_key", "my password"); expect(gpt.aiReady()).toBe(false); await expect(gpt.ask("x", "y")).rejects.toThrow("Connect ChatGPT"); await setSecret("openai_key", ""); await setSecret("chatgpt", c);
 });
 test("tokens refresh once, even when many requests need them", async () => {
@@ -175,6 +175,21 @@ test("automatic replies go out only when safe and sure", async () => {
   await post("/admin/rules", { words: "price", action: "reply", text: "Hi {name}, it's free." }); expect((await go(mention("10", "What's the price?"), {})).reply).toBe("Hi 10, it's free.");
   expect(JSON.stringify(lastAsk.body)).not.toMatch(/Secret/);
 });
+test("each thing the AI does has its own switches, voice and model", async () => {
+  const on = { replies_write: "1", replies_send: "1", releases_write: "1", releases_send: "1", news_write: "1", news_daily: "3", reply_question: "1", reply_praise: "1", reply_bug: "1", reply_feature: "1", reply_other: "1", min_confidence: "0.8" }, without = (...k: string[]) => Object.fromEntries(Object.entries(on).filter(([n]) => !k.includes(n)));
+  const ch = (await one("SELECT * FROM channels"))!; let n = 20; // still set to reply automatically
+  const go = async (a: any, text = "hello") => { const id = String(n++); answer = a; mentions = [mention(id, text)]; lastAsk = null; await bot.pollChannel(ch); const i = (await one("SELECT id FROM inbox WHERE remote_id=?", `s${id}`))!; await bot.triage(i.id); return (await one("SELECT * FROM inbox WHERE id=?", i.id))!; };
+  const a = (intent: string) => ({ intent, risk: "none", confidence: .95, reply: "Thanks." });
+  await post("/admin/ai", { ...without("reply_bug"), voice: "General voice", voice_replies: "Reply voice", model: "gpt-x", model_replies: "gpt-small" });
+  expect((await go(a("Bug report"))).reason).toContain("bug reports"); expect((await go(a("question"))).status).toBe("replied");
+  expect(lastAsk.body.model).toBe("gpt-small"); expect(lastAsk.body.instructions).toContain("Reply voice"); expect(lastAsk.body.instructions).not.toContain("General voice");
+  await post("/admin/projects/1/draft", {}); expect(lastAsk.body.model).toBe("gpt-x"); expect(lastAsk.body.instructions).toContain("General voice");
+  await post("/admin/ai", without("replies_send")); const held = await go(a("question")); expect(held.reason).toContain("switched off"); expect(held.reply).toBe("Thanks."); expect((await go({}, "the price?")).status).toBe("waiting");
+  await post("/admin/ai", without("replies_write")); expect((await go(a("question"))).reply).toBeNull(); expect(lastAsk).toBeNull(); expect((await go({}, "the price?")).status).toBe("replied"); // a fixed reply needs no AI
+  expect((await one("SELECT value FROM settings WHERE key='model'"))!.value).toBe("gpt-x"); // no model list was sent, so it stays
+  await post("/admin/ai", { ...without("news_write"), model: "a@b.co" }); expect((await one("SELECT value FROM settings WHERE key='news_mode'"))!.value).toBe("off"); await gpt.ask("x", "y"); expect(lastAsk.body.model).toBe("gpt-x"); // an autofilled email is no model
+  await post("/admin/ai", on);
+});
 test("a post is never sent twice", async () => {
   await post("/admin/posts", { body: "Hello", channel: String((await one("SELECT id FROM channels"))!.id), project: "1", due: new Date(Date.now() - 1000).toISOString(), how: "manual" });
   const id = (await one("SELECT id FROM posts"))!.id, n = posts.length;
@@ -186,6 +201,10 @@ test("new versions become drafts, old ones don't", async () => {
   await bot.announceReleases(); expect((await all("SELECT 1 FROM posts WHERE source='release'")).length).toBe(0);
   repos[0] = { ...repo(1, "Alpha"), pushed_at: "2026-02-02T00:00:00Z", extra: true }; await syncGitHub(); await bot.announceReleases(); await bot.announceReleases();
   const r = (await all("SELECT status FROM posts WHERE source='release'")); expect(r.length).toBe(1); expect(r[0]!.status).toBe("draft");
+  const again = async () => { await run("DELETE FROM posts WHERE source='release'"); await run("UPDATE releases SET announced=0 WHERE tag='v2'"); await bot.announceReleases(); return (await all("SELECT status FROM posts WHERE source='release'")).map(p => p.status); };
+  await run("UPDATE channels SET auto_release=1"); expect(await again()).toEqual(["scheduled"]);
+  await post("/admin/ai", { releases_write: "1" }); expect((await all("SELECT status FROM posts WHERE source='release'"))[0]!.status).toBe("draft"); expect(await again()).toEqual(["draft"]); // switching it off also catches one already queued
+  await post("/admin/ai", { releases_send: "1" }); expect(await again()).toEqual([]); await run("UPDATE channels SET auto_release=0");
 });
 test("an expired ChatGPT connection is cleared and explained", async () => {
   await setSecret("chatgpt", JSON.stringify({ ...gpt.connection()!, expires_at: 0 })); badRefresh = true;
@@ -295,4 +314,4 @@ test("the site address is tidied, or refused with a reason", () => {
   for (const bad of ["https://example.com/site", "ftp://example.com", "https://"]) expect(start(bad)).toContain("BASE_URL must be just the address");
 });
 test("webhook needs a valid signature", async () => { expect((await app.request("/hooks/github", { method: "POST", body: "{}", headers: { "x-hub-signature-256": "sha256=0" } })).status).toBe(401); });
-test("every admin page renders", async () => { for (const p of ["", "/projects", "/projects/1", "/projects/1/preview", "/projects/2/preview", "/projects/new", "/projects/1/readme", "/projects/1/files", "/projects/1/files/new", "/projects/1/releases", "/projects/1/settings", "/projects?show=live", "/issues", "/issues/new", "/issues/503", "/posts", "/inbox", "/channels", "/seo", "/activity", "/settings", "/news"]) expect((await get(`/admin${p}`)).status).toBe(200); });
+test("every admin page renders", async () => { for (const p of ["", "/projects", "/projects/1", "/projects/1/preview", "/projects/2/preview", "/projects/new", "/projects/1/readme", "/projects/1/files", "/projects/1/files/new", "/projects/1/releases", "/projects/1/settings", "/projects?show=live", "/issues", "/issues/new", "/issues/503", "/posts", "/inbox", "/channels", "/seo", "/activity", "/settings", "/ai", "/news"]) expect((await get(`/admin${p}`)).status).toBe(200); });

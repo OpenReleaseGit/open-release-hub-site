@@ -95,11 +95,13 @@ This uses OpenAI's Sign in with ChatGPT flow for open-source apps, so AI work ru
 | Postiz bridge | Yes | No | For Reddit, TikTok, Pinterest and others Postiz supports |
 | Webhook | Yes | No | For n8n, Zapier or your own code |
 
-An automatic reply goes out only when the AI is sure enough, finds no risk, links nowhere but here and your GitHub, and stays under the daily limit. Everything else waits in the inbox. If a platform fails midway, the hub asks you to check instead of risking a double post.
+**Settings, AI** has a switch for each thing that runs by itself: suggesting replies, sending them (and for which kinds of message), writing and sending new version posts, and writing and publishing news. Sending also needs the account's own permission under **Social, Accounts**. The same page sets a general voice and model, and lets replies, posts, news, issue replies, project pages and README edits each have their own.
+
+An automatic reply goes out only when those switches allow it, the AI is sure enough, finds no risk, links nowhere but here and your GitHub, and stays under the daily limit. Everything else waits in the inbox. If a platform fails midway, the hub asks you to check instead of risking a double post.
 
 ## News
 
-The hub reads RSS and Atom feeds every two hours, picks what matters to people who run their own software, and writes short stories with links to their sources. It works from headlines and summaries only and needs ChatGPT connected. By default every story waits under **News** in the admin until you publish it. You can let it publish by itself, and those stories say so on the page. A story with no source is thrown away.
+The hub reads RSS and Atom feeds every two hours, picks what matters to people who run their own software, and writes short stories with links to their sources. It works from headlines and summaries only and needs ChatGPT connected. By default every story waits under **News** in the admin until you publish it. You can let it publish by itself under **Settings, AI**, and those stories say so on the page. A story with no source is thrown away.
 
 Only the OpenAI feed was checked when this was built. The others are listed with any error they return, and you can add your own.
 

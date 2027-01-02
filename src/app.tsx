@@ -23,6 +23,8 @@ import * as I from "./issues.ts";
 import { IssueView, Issues, NewIssue } from "./views/issues.tsx";
 import * as R from "./repo.ts";
 import { FilesPage, NewRepo, ReadmePage, ReleasesPage as RepoReleases, RepoSettings } from "./views/repos.tsx";
+import { AiSettings } from "./views/ai.tsx";
+import { saveJobs } from "./jobs.ts";
 import * as V from "./views/admin.tsx";
 
 type Env = { Variables: { s: auth.Session; form: Record<string, any> } };
@@ -349,7 +351,6 @@ app.post(`${ADMIN}/seo/ping`, act(`${ADMIN}/seo`, async () => {
 }));
 app.get(`${ADMIN}/news`, async c => { await news.ensureFeeds(); return html(c, <V.News x={x(c)} />); });
 app.post(`${ADMIN}/news/find`, act(`${ADMIN}/news`, async () => { const n = await news.readFeeds(), made = await news.writeNews(2); return made ? `Drafted ${made} ${made === 1 ? "story" : "stories"}.` : n ? "New items came in, but nothing worth a story." : "Nothing new since last time."; }));
-app.post(`${ADMIN}/news/settings`, act(`${ADMIN}/news`, async c => { if (["off", "draft", "auto"].includes(s(c, "mode"))) await setSetting("news_mode", s(c, "mode")); await setSetting("news_daily", String(Math.max(1, Math.min(12, Number(s(c, "daily")) || 3)))); return "Saved."; }));
 app.post(`${ADMIN}/news/feeds`, act(`${ADMIN}/news`, async c => { const url = s(c, "url"), name = s(c, "name"); if (!name || !/^https:\/\/[^\s]+$/.test(url)) throw new Error("Give the source a name and an https feed address."); await run("INSERT INTO feeds(name,url) VALUES(?,?) ON CONFLICT DO NOTHING", name, url); return `${name} added.`; }));
 app.post(`${ADMIN}/news/feeds/:id`, act(`${ADMIN}/news`, async c => { if (s(c, "do") === "delete") { await run("DELETE FROM feeds WHERE id=?", id(c)); return "Source removed."; } await run("UPDATE feeds SET enabled=1-enabled WHERE id=?", id(c)); return "Saved."; }));
 app.post(`${ADMIN}/news/new`, act(`${ADMIN}/news`, async c => { if (!s(c, "title") || !s(c, "body")) throw new Error("A story needs a headline and some text."); await news.saveArticle({ title: s(c, "title"), dek: s(c, "dek"), body: s(c, "body"), why: "", topic: "Tools", sources: [] }, "draft"); return "Saved as a draft."; }));
@@ -363,7 +364,7 @@ app.post(`${ADMIN}/news/:id`, act(`${ADMIN}/news`, async c => {
 }));
 app.get(`${ADMIN}/activity`, c => html(c, <V.Activity x={x(c)} />));
 
-app.get(`${ADMIN}/settings`, async c => { if (!getSecret("github_hook")) await setSecret("github_hook", token(24)); const models = gpt.aiReady() ? await gpt.listModels().catch(() => []) : []; return html(c, <V.Settings x={x(c)} models={models} />); });
+app.get(`${ADMIN}/settings`, async c => { if (!getSecret("github_hook")) await setSecret("github_hook", token(24)); return html(c, <V.Settings x={x(c)} />); });
 app.get(`${ADMIN}/chatgpt/link`, c => begin(c, "link", c.get("s").admin.id));
 app.post(`${ADMIN}/chatgpt/paste`, act(`${ADMIN}/settings`, async c => {
   const q = gpt.pastedReply(s(c, "address")); if (!q) throw new Error("That isn’t the address from the end of the sign-in. It starts with http://127.0.0.1 and has “code=” in it.");
@@ -378,7 +379,9 @@ app.post(`${ADMIN}/chatgpt/upload`, act(`${ADMIN}/settings`, async c => {
 }));
 app.post(`${ADMIN}/chatgpt/disconnect`, act(`${ADMIN}/settings`, async c => { await gpt.disconnect(); await log(who(c), "Disconnected ChatGPT"); return "ChatGPT is disconnected."; }));
 const keep = async (c: Context<Env>, k: string, looks: RegExp, hint: string) => { const v = s(c, k); if (v && v !== "-" && !looks.test(v)) throw new Error(`${hint} Nothing was saved.`); if (v) await setSecret(k, v === "-" ? "" : v); };
-app.post(`${ADMIN}/settings/ai`, act(`${ADMIN}/settings`, async c => { await keep(c, "openai_key", /^sk-\S+$/, "An OpenAI API key starts with sk-. Your browser may have filled in something else."); if (c.get("form").model !== undefined) await setSetting("model", s(c, "model")); await setSetting("voice", s(c, "voice").slice(0, 1500)); if (["0.7", "0.8", "0.9", "0.95"].includes(s(c, "min_confidence"))) await setSetting("min_confidence", s(c, "min_confidence")); return "Saved."; }));
+app.post(`${ADMIN}/settings/key`, act(`${ADMIN}/settings`, async c => { await keep(c, "openai_key", /^sk-\S+$/, "An OpenAI API key starts with sk-. Your browser may have filled in something else."); return "Saved."; }));
+app.get(`${ADMIN}/ai`, async c => html(c, <AiSettings x={x(c)} models={gpt.aiReady() ? await gpt.listModels().catch(() => []) : []} />));
+app.post(`${ADMIN}/ai`, act(`${ADMIN}/ai`, async c => { await saveJobs(c.get("form")); await log(who(c), "Changed the AI settings"); return "Saved."; }));
 app.post(`${ADMIN}/settings/github`, act(`${ADMIN}/settings`, async c => { await keep(c, "github_token", /^(gh[a-z]_|github_pat_)\S+$|^[a-f0-9]{40}$/, "A GitHub token starts with github_pat_ or ghp_. Your browser may have filled in something else."); if (["15", "30", "60", "360"].includes(s(c, "sync_minutes"))) await setSetting("sync_minutes", s(c, "sync_minutes")); return "Saved. Use Sync GitHub now on the Projects page to load your repos."; }));
 app.post(`${ADMIN}/settings/social`, act(`${ADMIN}/settings#social`, async c => { await saveSocial(k => s(c, k)); await log(who(c), "Changed the social links"); return "Saved. The footer shows them now."; }));
 app.post(`${ADMIN}/settings/password`, async c => { try { await auth.changePassword(c.get("s").admin.id, s(c, "current"), s(c, "next")); return back(c, `${ADMIN}/login`, { err: "Password changed. Sign in with the new one." }); } catch (e) { return back(c, `${ADMIN}/settings`, { err: errorText(e) }); } });

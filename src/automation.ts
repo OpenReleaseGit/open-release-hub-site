@@ -6,6 +6,7 @@ import { byId, isLive, LIVE, releasesOf } from "./projects.ts";
 import { aiReady } from "./chatgpt.ts";
 import { clip, considerReply, writePost, type Verdict } from "./ai.ts";
 import { BASE_URL, DEMO, GITHUB_OWNER } from "./config.ts";
+import { ABOUT, RELEASE_WAIT, aboutOf, auto } from "./jobs.ts";
 import { syncGitHub } from "./github.ts";
 import { newsTick } from "./news.ts";
 
@@ -50,13 +51,13 @@ export async function announceReleases() {
   for (const { rid, project_id } of rows) {
     if (!(await run("UPDATE releases SET announced=1 WHERE id=? AND announced=0", rid))) continue;
     const p = (await byId(project_id))!, rel = (await releasesOf(p.id)).find(r => r.id === rid);
-    if (!rel || Date.now() - Date.parse(rel.published_at) > 14 * 864e5) continue;
+    if (!rel || Date.now() - Date.parse(rel.published_at) > 14 * 864e5 || !auto("releases_write")) continue;
     for (const ch of (await all("SELECT * FROM channels WHERE enabled=1"))) {
       const pl = platform(ch.platform); if (!pl.post) continue;
-      let body = clip(`${p.title} ${rel.tag} is out. ${p.tagline}`, pl.limit - 80), auto = !!ch.auto_release;
-      if (aiReady()) try { body = await writePost(p, pl.name, pl.limit, "", rel); } catch (e) { auto = false; await log("Posts", `AI draft failed, used a plain one: ${errorText(e)}`, "warn"); }
-      await run("INSERT INTO posts(project_id,channel_id,body,link,status,due_at,source,created_at) VALUES(?,?,?,?,?,?,?,?)", p.id, ch.id, body, `${BASE_URL}/projects/${p.slug}`, auto ? "scheduled" : "draft", auto ? new Date(Date.now() + 10 * 60_000).toISOString() : null, "release", now());
-      await log("Posts", `${auto ? "Queued" : "Drafted"} a ${pl.name} post for ${p.title} ${rel.tag}`);
+      let body = clip(`${p.title} ${rel.tag} is out. ${p.tagline}`, pl.limit - 80), send = !!ch.auto_release && auto("releases_send");
+      if (aiReady()) try { body = await writePost(p, pl.name, pl.limit, "", rel); } catch (e) { send = false; await log("Posts", `AI draft failed, used a plain one: ${errorText(e)}`, "warn"); }
+      await run("INSERT INTO posts(project_id,channel_id,body,link,status,due_at,source,created_at) VALUES(?,?,?,?,?,?,?,?)", p.id, ch.id, body, `${BASE_URL}/projects/${p.slug}`, send ? "scheduled" : "draft", send ? new Date(Date.now() + RELEASE_WAIT).toISOString() : null, "release", now());
+      await log("Posts", `${send ? "Queued" : "Drafted"} a ${pl.name} post for ${p.title} ${rel.tag}`);
     }
   }
 }
@@ -74,6 +75,8 @@ const SENSITIVE = /\b(lawyer|lawsuit|sue|legal|copyright|dmca|gdpr|refund|scam|h
 export async function holdReason(ch: Row, item: { body: string; author_id: string }, v: Verdict): Promise<string | null> {
   if (ch.reply_mode !== "auto") return "This channel asks before replying";
   if (setting("autopilot", "1") !== "1") return "Automation is paused";
+  if (!auto("replies_send")) return "Sending replies by itself is switched off";
+  if (v.intent !== "rule" && !auto(`reply_${aboutOf(v.intent)}`)) return `You answer these yourself: ${ABOUT[aboutOf(v.intent)].toLowerCase()}`;
   if (ch.platform === "x" && !ch.x_ai_ok) return "X requires its written approval for AI replies";
   if (!v.reply) return "No reply was suggested";
   if (v.risk !== "none") return `Flagged as ${v.risk}`;
@@ -113,6 +116,7 @@ export async function triage(id: number, force = false) {
     let v: Verdict;
     if (rule?.action === "reply" && !force) v = { intent: "rule", risk: "none", confidence: 1, reply: clip(rule.text.replaceAll("{name}", item.author), p.limit - 40) };
     else {
+      if (!force && !auto("replies_write")) return void await wait("Suggesting replies is switched off");
       if (!aiReady()) return void await wait("Connect ChatGPT to get suggested replies");
       v = await considerReply(p.name, p.limit, item.author, item.body, rule?.action === "guide" ? rule.text : "");
     }
