@@ -7,7 +7,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { createHash, randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
 const arg = (n: string) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : undefined; };
-const host = arg("--host-id"), out = arg("--out") ?? "chatgpt.json";
+const given = arg("--host-id"), host = given && !given.startsWith("urn:") ? `urn:uuid:${given}` : given, out = arg("--out") ?? "chatgpt.json";
 if (!host) { console.error("Add --host-id with the ID shown in the hub under Settings."); process.exit(1); }
 const ISS = "https://auth.openai.com", RES = "https://api.openai.com/v1", PLAN = "chatgpt.tokens.use.direct", PORT = 1455;
 const rnd = (n: number) => randomBytes(n).toString("base64url");
